@@ -541,10 +541,9 @@ def _convert_srt_to_txt_file(subtitle_path: str):
                     continue
             if has_timing:
                 seen_cue = True
-            if re.fullmatch(r"\d+", lines[0]):
-                lines = lines[1:]
-            if lines and "-->" in lines[0]:
-                lines = lines[1:]
+            timing_index = next((i for i, line in enumerate(lines) if "-->" in line), None)
+            if timing_index is not None:
+                lines = lines[timing_index + 1:]
 
             text_lines = []
             for line in lines:
