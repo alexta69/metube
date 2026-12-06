@@ -31,12 +31,34 @@ from ytdl import (
     _compact_persisted_entry,
     _convert_srt_to_txt_file,
     _pot_provider_urls,
+    _prefix_outtmpl_basename,
     _AlbumArtistPostProcessor,
     _resolve_outtmpl_fields,
     _sanitize_entry,
     _sanitize_path_component,
     _short_title_for_failed_url,
 )
+
+class CustomPrefixTests(unittest.TestCase):
+    def test_download_info_uses_custom_delimiter(self):
+        info = DownloadInfo(
+            id="v1", title="One", url="https://example.com/v1", quality="best",
+            download_type="video", codec="auto", format="any", folder="",
+            custom_name_prefix="Channel", prefix_delimiter=" - ", error=None,
+            entry=None, playlist_item_limit=0, split_by_chapters=False,
+            chapter_template="",
+        )
+
+        self.assertEqual(info.id, "Channel - v1")
+        self.assertEqual(info.title, "Channel - One")
+        self.assertEqual(info.prefix_delimiter, " - ")
+
+    def test_outtmpl_prefix_uses_custom_delimiter_and_preserves_directory(self):
+        self.assertEqual(
+            _prefix_outtmpl_basename("Channel/%(title)s.%(ext)s", "Feed", " - "),
+            "Channel/Feed - %(title)s.%(ext)s",
+        )
+
 
 class AlbumArtistPostProcessorTests(unittest.TestCase):
     def setUp(self):
