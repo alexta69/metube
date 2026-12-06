@@ -87,6 +87,7 @@ class Config:
         'OUTPUT_TEMPLATE_CHAPTER': '%(title)s - %(section_number)02d - %(section_title)s.%(ext)s',
         'OUTPUT_TEMPLATE_PLAYLIST': '%(playlist_title)s/%(title)s.%(ext)s',
         'OUTPUT_TEMPLATE_CHANNEL': '%(channel)s/%(title)s.%(ext)s',
+        'CUSTOM_PREFIX_DELIMITER': '.',
         'DEFAULT_OPTION_PLAYLIST_ITEM_LIMIT' : '0',
         'SUBSCRIPTION_DEFAULT_CHECK_INTERVAL': '60',
         'SUBSCRIPTION_SCAN_PLAYLIST_END': '50',

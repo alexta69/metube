@@ -464,10 +464,10 @@ def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str,
     return template
 
 
-def _prefix_outtmpl_basename(template: str, prefix: str) -> str:
+def _prefix_outtmpl_basename(template: str, prefix: str, delimiter: str = '.') -> str:
     """Put *prefix* on the final path component, keeping '/' separators."""
     directory, _, name = template.rpartition('/')
-    return f'{directory}/{prefix}.{name}' if directory else f'{prefix}.{name}'
+    return f'{directory}/{prefix}{delimiter}{name}' if directory else f'{prefix}{delimiter}{name}'
 
 
 _MAX_ENTRY_SANITIZE_DEPTH = 64
@@ -588,6 +588,7 @@ _DOWNLOAD_INFO_DEFAULTS: dict[str, Any] = {
     "codec": "auto",
     "folder": "",
     "custom_name_prefix": "",
+    "prefix_delimiter": ".",
     "playlist_item_limit": 0,
     "split_by_chapters": False,
     "sponsorblock": False,
@@ -642,9 +643,10 @@ class DownloadInfo:
         sponsorblock=False,
         audio_tags='with_cover',
         video_password=None,
+        prefix_delimiter='.',
     ):
-        self.id = id if len(custom_name_prefix) == 0 else f'{custom_name_prefix}.{id}'
-        self.title = title if len(custom_name_prefix) == 0 else f'{custom_name_prefix}.{title}'
+        self.id = id if len(custom_name_prefix) == 0 else f'{custom_name_prefix}{prefix_delimiter}{id}'
+        self.title = title if len(custom_name_prefix) == 0 else f'{custom_name_prefix}{prefix_delimiter}{title}'
         self.url = url
         self.quality = quality
         self.download_type = download_type
@@ -652,6 +654,7 @@ class DownloadInfo:
         self.format = format
         self.folder = folder
         self.custom_name_prefix = custom_name_prefix
+        self.prefix_delimiter = prefix_delimiter
         self.msg = self.percent = self.speed = self.eta = None
         # 'pending' means "waiting for the user to press Start" — an item added
         # with auto_start=False, sitting in self.pending. A download that is in
@@ -761,6 +764,7 @@ _PERSISTED_DOWNLOAD_FIELDS = (
     "format",
     "folder",
     "custom_name_prefix",
+    "prefix_delimiter",
     "playlist_item_limit",
     "split_by_chapters",
     "sponsorblock",
@@ -1097,7 +1101,8 @@ class Download:
                 chapter_template = self.info.chapter_template
                 if chapter_template and len(self.info.custom_name_prefix):
                     chapter_template = _prefix_outtmpl_basename(
-                        chapter_template, self.info.custom_name_prefix)
+                        chapter_template, self.info.custom_name_prefix,
+                        self.info.prefix_delimiter)
                 ytdl_params['outtmpl']['chapter'] = chapter_template
                 if 'postprocessors' not in ytdl_params:
                     ytdl_params['postprocessors'] = []
@@ -1852,9 +1857,10 @@ class DownloadQueue:
             output = _resolve_outtmpl_fields(output, sanitized, ('channel',))
         if len(dl.custom_name_prefix):
             if feed_item:
-                output = _prefix_outtmpl_basename(output, dl.custom_name_prefix)
+                output = _prefix_outtmpl_basename(
+                    output, dl.custom_name_prefix, dl.prefix_delimiter)
             else:
-                output = f'{dl.custom_name_prefix}.{output}'
+                output = f'{dl.custom_name_prefix}{dl.prefix_delimiter}{output}'
         ytdl_options = self._build_ytdl_options(
             getattr(dl, 'ytdl_options_presets', None),
             getattr(dl, 'ytdl_options_overrides', {}) or {},
@@ -2049,6 +2055,7 @@ class DownloadQueue:
                 entry=entry,
                 live_status=entry.get('live_status'),
                 live_release_timestamp=entry.get('release_timestamp'),
+                prefix_delimiter=self.config.CUSTOM_PREFIX_DELIMITER,
                 **options.download_info_fields(),
             )
             error = await self.__add_download(dl, options.auto_start)
@@ -2070,6 +2077,7 @@ class DownloadQueue:
             url=url,
             error=msg,
             entry=entry,
+            prefix_delimiter=self.config.CUSTOM_PREFIX_DELIMITER,
             **options.download_info_fields(),
         )
         info.status = 'error'
