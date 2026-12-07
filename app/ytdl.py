@@ -581,6 +581,9 @@ class DownloadQueueNotifier:
     async def cleared(self, id):
         raise NotImplementedError
 
+    async def reordered(self, ids):
+        raise NotImplementedError
+
 # What a stored DownloadInfo gets for a field it does not carry: records
 # written before the field existed, and the progress fields a compact record
 # leaves out. Adding a field to DownloadInfo means adding its default here.
@@ -1340,8 +1343,11 @@ class Download:
             await self.notifier.updated(self.info)
 
 class PersistentQueue:
-    def __init__(self, name, path):
+    def __init__(self, name, path, keep_order=False):
         self.identifier = name
+        # Load in the saved order rather than sorted by timestamp: for a queue
+        # the user can reorder (DownloadQueue.move), which a restart must keep.
+        self.keep_order = keep_order
         pdir = os.path.dirname(path)
         if pdir and not os.path.isdir(pdir):
             os.makedirs(pdir, exist_ok=True)
@@ -1381,6 +1387,8 @@ class PersistentQueue:
             (item["key"], _download_info_from_record(item["info"]))
             for item in self._load_state_items()
         ]
+        if self.keep_order:
+            return items
         return sorted(items, key=lambda item: item[1].timestamp)
 
     def _should_persist_entry(self, info: DownloadInfo | dict[str, Any]) -> bool:
@@ -1475,6 +1483,25 @@ class PersistentQueue:
                     self.dict[key] = old
                     raise
 
+    async def reorder(self, keys):
+        """Put ``keys`` back into the positions they hold now, in the given order.
+
+        Every other entry keeps its place. ``keys`` must all be in the queue.
+        """
+        async with self._lock:
+            old = self.dict
+            wanted = set(keys)
+            new_order = iter(keys)
+            self.dict = OrderedDict(
+                (key, old[key])
+                for key in (next(new_order) if k in wanted else k for k in old)
+            )
+            try:
+                await self._save_dict_async()
+            except Exception:
+                self.dict = old
+                raise
+
     def empty(self):
         return not bool(self.dict)
 
@@ -1487,11 +1514,17 @@ class DownloadQueue:
     def __init__(self, config, notifier):
         self.config = config
         self.notifier = notifier
-        self.queue = PersistentQueue("queue", self.config.STATE_DIR + '/queue')
+        self.queue = PersistentQueue("queue", self.config.STATE_DIR + '/queue', keep_order=True)
         self.done = PersistentQueue("completed", self.config.STATE_DIR + '/completed')
         self.pending = PersistentQueue("pending", self.config.STATE_DIR + '/pending')
         self.active_downloads = set()
-        self.semaphore = asyncio.Semaphore(self.config.MAX_CONCURRENT_DOWNLOADS)
+        # Downloads waiting for one of the MAX_CONCURRENT_DOWNLOADS slots start
+        # in self.queue order, not in arrival order, so move() can change which
+        # one goes next. A Semaphore wakes waiters first-come, first-served and
+        # cannot be reordered.
+        self._free_slots = self.config.MAX_CONCURRENT_DOWNLOADS
+        self._waiting: set[str] = set()
+        self._slot_changed = asyncio.Condition()
         # Each active download parks two threads for its whole duration
         # (proc.join + status_queue.get). A dedicated pool keeps those from
         # starving the default executor, which extract_info/live-probes also use.
@@ -1700,10 +1733,10 @@ class DownloadQueue:
         if download.canceled:
             log.info(f"Download {download.info.title} was canceled, skipping start.")
             return
-        async with self.semaphore:
-            if download.canceled:
-                log.info(f"Download {download.info.title} was canceled, skipping start.")
-                return
+        if not await self.__wait_for_slot(download):
+            log.info(f"Download {download.info.title} was canceled, skipping start.")
+            return
+        try:
             try:
                 await download.start(self.notifier, self._download_executor)
             except Exception as exc:
@@ -1717,6 +1750,65 @@ class DownloadQueue:
                 # more: stop it rather than let it download unseen.
                 download._kill_if_alive()
             await self._post_download_cleanup(download)
+        finally:
+            async with self._slot_changed:
+                self._free_slots += 1
+                self._slot_changed.notify_all()
+
+    async def __wait_for_slot(self, download):
+        """Wait until a slot is free and this is the first waiting download in queue order.
+
+        Returns False if the download was canceled while it waited.
+        """
+        url = download.info.url
+
+        def my_turn():
+            if download.canceled:
+                return True
+            if self._free_slots <= 0:
+                return False
+            # A download missing from the queue would never be first; let it
+            # through rather than leave it waiting forever.
+            # ponytail: every waiter rescans the queue on each wake-up, so n
+            # waiters cost O(n^2) per freed slot (about a million cheap set
+            # lookups for a 1,000-item playlist). Keep a cached head if that shows.
+            first = next((key for key in self.queue.dict if key in self._waiting), None)
+            return url not in self.queue.dict or first == url
+
+        async with self._slot_changed:
+            self._waiting.add(url)
+            try:
+                await self._slot_changed.wait_for(my_turn)
+            finally:
+                self._waiting.discard(url)
+            if not download.canceled:
+                self._free_slots -= 1
+            # Wake the others: the next in line may also have a slot now.
+            self._slot_changed.notify_all()
+            return not download.canceled
+
+    async def move(self, id, index):
+        """Move a download that is waiting for a slot to place ``index`` among the waiting ones.
+
+        0 is next to start. An index past either end is clamped to it.
+        """
+        # The same test the UI uses to offer a drag handle. A download leaves
+        # 'queued' the moment it gets a slot (Download.start sets 'preparing'
+        # before its first await), so this is exactly "still waiting", and it
+        # includes one just added whose task has not reached __wait_for_slot.
+        waiting = [key for key, dl in self.queue.dict.items() if dl.info.status == 'queued']
+        if id not in waiting:
+            # The client already showed the move; send the real order back
+            # so every client snaps to it.
+            await self.notifier.reordered(list(self.queue.dict))
+            return {'status': 'error', 'msg': 'Only a download waiting in the queue can be moved.'}
+        waiting.remove(id)
+        waiting.insert(max(0, min(index, len(waiting))), id)
+        await self.queue.reorder(waiting)
+        await self.notifier.reordered(list(self.queue.dict))
+        async with self._slot_changed:
+            self._slot_changed.notify_all()
+        return {'status': 'ok'}
 
     async def _post_download_cleanup(self, download):
         if download.info.status != 'finished':
@@ -2220,6 +2312,9 @@ class DownloadQueue:
                 dl.canceled = True
                 await self.queue.delete(id)
                 await self.notifier.canceled(id)
+                # It may be waiting for a slot; let it see it was canceled.
+                async with self._slot_changed:
+                    self._slot_changed.notify_all()
         return {'status': 'ok'}
 
     async def clear(self, ids, delete_files=False):

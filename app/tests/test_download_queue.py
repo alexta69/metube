@@ -22,6 +22,7 @@ from ytdl import (
     Download,
     DownloadInfo,
     DownloadQueue,
+    PersistentQueue,
     _download_info_from_record,
     _download_info_to_record,
 )
@@ -2403,3 +2404,85 @@ def test_record_from_an_old_version_gets_every_default():
         assert getattr(info, name) == default, name
     info.subtitle_files.append("x")
     assert _DOWNLOAD_INFO_DEFAULTS["subtitle_files"] == []
+
+
+def _one_slot_queue(dq_env):
+    """A queue with one download slot whose downloads block until released.
+
+    Returns (queue, release event, list of URLs in the order they started).
+    """
+    dq_env.MAX_CONCURRENT_DOWNLOADS = 1
+    dq = DownloadQueue(dq_env, AsyncMock())
+    released = asyncio.Event()
+    started = []
+
+    async def blocking_start(self, notifier_, executor=None):
+        # Like Download.start: leave 'queued' before the first await.
+        self.info.status = 'preparing'
+        started.append(self.info.url)
+        await released.wait()
+
+    def fake_extract(self, url, *_args, **_kwargs):
+        return {"_type": "video", "id": url[-1], "title": f"Video {url[-1]}",
+                "url": url, "webpage_url": url}
+
+    patches = (patch.object(DownloadQueue, "_DownloadQueue__extract_info", fake_extract),
+               patch("ytdl.Download.start", blocking_start),
+               patch("ytdl.Download.close", lambda self: None))
+    return dq, released, started, patches
+
+
+async def _drain(dq):
+    for _ in range(200):
+        if dq.queue.empty():
+            return
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_move_changes_which_waiting_download_starts_next(dq_env):
+    dq, released, started, patches = _one_slot_queue(dq_env)
+    urls = [f"https://example.com/v{i}" for i in (1, 2, 3, 4)]
+    with patches[0], patches[1], patches[2]:
+        for url in urls:
+            await dq.add(url, DownloadOptions())
+        await asyncio.sleep(0)
+        assert started == [urls[0]]
+
+        # v1 runs; v2, v3 and v4 wait. Only a waiting download can move.
+        assert (await dq.move(urls[0], 0))["status"] == "error"
+        # A refused move still sends the real order, so clients undo their guess.
+        assert dq.notifier.reordered.await_args[0][0] == urls
+        assert (await dq.move(urls[3], 0))["status"] == "ok"
+        assert (await dq.move(urls[1], 99))["status"] == "ok"  # clamped to last
+        assert (await dq.move(urls[2], -5))["status"] == "ok"  # clamped to first
+        assert (await dq.move(urls[2], 1))["status"] == "ok"
+        expected = [urls[0], urls[3], urls[2], urls[1]]
+        assert list(dq.queue.dict) == expected
+        assert dq.notifier.reordered.await_args[0][0] == expected
+
+        # The order is saved, and a restart does not sort it back.
+        reloaded = PersistentQueue("queue", dq_env.STATE_DIR + "/queue", keep_order=True)
+        assert [key for key, _ in reloaded.saved_items()] == expected
+        reloaded.close()
+
+        released.set()
+        await _drain(dq)
+        assert started == expected
+    dq.close()
+
+
+@pytest.mark.asyncio
+async def test_canceling_a_waiting_download_lets_the_next_one_start(dq_env):
+    dq, released, started, patches = _one_slot_queue(dq_env)
+    urls = [f"https://example.com/c{i}" for i in (1, 2, 3)]
+    with patches[0], patches[1], patches[2]:
+        for url in urls:
+            await dq.add(url, DownloadOptions())
+        await asyncio.sleep(0)
+        await dq.cancel([urls[1]])
+        released.set()
+        await _drain(dq)
+        assert started == [urls[0], urls[2]]
+        assert not dq._waiting
+    dq.close()

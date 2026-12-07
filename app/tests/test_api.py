@@ -294,6 +294,24 @@ async def test_start_rejects_malformed_ids(mock_dqueue, body):
 
 
 @pytest.mark.asyncio
+async def test_move(mock_dqueue):
+    mock_dqueue.move = AsyncMock(return_value={"status": "ok"})
+    resp = await main.move(_json_request({"id": "a", "index": 2}))
+    assert resp.status == 200
+    mock_dqueue.move.assert_awaited_once_with("a", 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [{}, {"id": "a"}, {"id": 1, "index": 0}, {"id": "a", "index": "0"},
+                                  {"id": "a", "index": True}])
+async def test_move_rejects_malformed_body(mock_dqueue, body):
+    mock_dqueue.move = AsyncMock()
+    with pytest.raises(web.HTTPBadRequest):
+        await main.move(_json_request(body))
+    mock_dqueue.move.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "body",
     [

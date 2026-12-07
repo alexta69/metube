@@ -780,6 +780,9 @@ class Notifier(DownloadQueueNotifier):
         log.info(f"Notifier: Download cleared - {id}")
         await sio.emit('cleared', serializer.encode(id))
 
+    async def reordered(self, ids):
+        await sio.emit('reordered', serializer.encode(ids))
+
 dqueue = DownloadQueue(config, Notifier())
 
 
@@ -1278,6 +1281,17 @@ async def delete(request):
         raise web.HTTPBadRequest(reason="'delete_files' must be a boolean")
     status = await (dqueue.cancel(ids) if where == 'queue' else dqueue.clear(ids, delete_files=delete_files))
     log.info(f"Download delete request processed for ids: {ids}, where: {where}")
+    return web.Response(text=serializer.encode(status))
+
+@routes.post(config.URL_PREFIX + 'move')
+async def move(request):
+    post = await _read_json_request(request)
+    id = post.get('id')
+    index = post.get('index')
+    # bool is an int subclass; reject it explicitly.
+    if not isinstance(id, str) or not isinstance(index, int) or isinstance(index, bool):
+        raise web.HTTPBadRequest(reason="'id' must be a string and 'index' an integer")
+    status = await dqueue.move(id, index)
     return web.Response(text=serializer.encode(status))
 
 @routes.post(config.URL_PREFIX + 'start')
