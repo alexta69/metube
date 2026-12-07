@@ -3,3 +3,44 @@
 .download-progressbar
     width: 12rem
     margin-left: auto
+
+.drag-col
+    width: 2.75rem
+    padding: .25rem
+
+// A 2rem target: above WCAG 2.2's 24px minimum, and easy to hit on a phone.
+.drag-handle
+    min-width: 2rem
+    min-height: 2rem
+    padding: 0
+    border: 0
+    color: var(--bs-secondary-color)
+    cursor: grab
+    touch-action: none
+    &:hover, &:focus-visible
+        color: var(--bs-body-color)
+
+// The preview is attached to <body> and has pointer-events: none, so the
+// grabbing cursor goes on the list underneath it.
+// matchSize copies the row, but on a phone the table is wider than the screen.
+.drag-preview
+    display: flex
+    max-width: calc(100vw - 1.5rem)
+    box-sizing: border-box
+    align-items: center
+    gap: .75rem
+    padding: .5rem .75rem
+    border: 1px solid var(--bs-border-color)
+    border-radius: var(--bs-border-radius)
+    background: var(--bs-body-bg)
+    color: var(--bs-body-color)
+    box-shadow: var(--bs-box-shadow)
+
+tbody.cdk-drop-list-dragging
+    cursor: grabbing
+
+tr.cdk-drag-placeholder
+    opacity: .35
+
+tbody.cdk-drop-list-dragging tr:not(.cdk-drag-placeholder)
+    transition: transform 200ms cubic-bezier(0, 0, .2, 1)

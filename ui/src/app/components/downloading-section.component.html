@@ -13,6 +13,7 @@
     <table class="table">
       <thead>
         <tr>
+          <th scope="col" class="drag-col"><span class="visually-hidden">Order</span></th>
           <th scope="col" style="width: 1rem;">
             <app-select-all-checkbox #queueMasterCheckboxRef [id]="'queue'" [list]="downloads.queue" (changed)="selectionChanged($event)" />
           </th>
@@ -23,9 +24,24 @@
           <th scope="col" style="width: 6rem;"></th>
         </tr>
       </thead>
-      <tbody>
-        @for (download of downloads.queue | keyvalue: asIsOrder; track download.key) {
-          <tr [class.disabled]='download.value.deleting'>
+      <tbody cdkDropList cdkDropListLockAxis="y" [cdkDropListSortPredicate]="canDropAt" (cdkDropListDropped)="drop($event)">
+        @for (download of rows(); track download.key) {
+          <tr [class.disabled]='download.value.deleting' cdkDrag [cdkDragDisabled]="download.value.status !== 'queued'">
+            <ng-template cdkDragPreview [matchSize]="true">
+              <div class="drag-preview">
+                <fa-icon [icon]="faGripVertical" class="text-body-secondary" />
+                <span class="text-truncate">{{ download.value.title }}</span>
+              </div>
+            </ng-template>
+            <td class="drag-col">
+              @if (download.value.status === 'queued') {
+                <button type="button" class="btn drag-handle" cdkDragHandle
+                  [attr.data-drag-handle]="download.key"
+                  [attr.aria-label]="'Reorder ' + download.value.title"
+                  aria-describedby="queue-reorder-hint" aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                  title="Drag, or use the arrow keys, Home or End, to change the order" (keydown)="onHandleKey($event, download.key)"><fa-icon [icon]="faGripVertical" /></button>
+              }
+            </td>
             <td>
               <app-item-checkbox [id]="download.key" [master]="queueMasterCheckboxRef" [checkable]="download.value" />
             </td>
@@ -76,3 +92,5 @@
     </table>
   </div>
 }
+<div class="visually-hidden" id="queue-reorder-hint">{{ reorderHint }}</div>
+<div class="visually-hidden" aria-live="polite">{{ moveAnnouncement }}</div>

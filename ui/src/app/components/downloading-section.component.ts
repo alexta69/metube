@@ -1,10 +1,13 @@
-import { KeyValuePipe } from '@angular/common';
+import { CdkDrag, CdkDragDrop, CdkDragHandle, CdkDragPreview, CdkDropList } from '@angular/cdk/drag-drop';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
   OnDestroy,
+  afterNextRender,
   inject,
   viewChild,
 } from '@angular/core';
@@ -16,6 +19,7 @@ import {
   faClock,
   faDownload,
   faExternalLinkAlt,
+  faGripVertical,
   faTrashAlt,
 } from '@fortawesome/free-solid-svg-icons';
 import { NgbProgressbar } from '@ng-bootstrap/ng-bootstrap';
@@ -30,12 +34,19 @@ import { ToastService } from '../services/toast.service';
 import { SelectAllCheckboxComponent } from './master-checkbox.component';
 import { ItemCheckboxComponent } from './slave-checkbox.component';
 
+const REORDER_HINT =
+  'Use the up and down arrow keys, Home or End to move it in the queue. ' +
+  'With a screen reader, switch to focus mode first.';
+
 /** The Downloading section: queued, pending, scheduled and running downloads. */
 @Component({
   selector: 'app-downloading-section',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
-    KeyValuePipe,
+    CdkDrag,
+    CdkDragHandle,
+    CdkDragPreview,
+    CdkDropList,
     FontAwesomeModule,
     NgbProgressbar,
     EtaPipe,
@@ -52,6 +63,8 @@ export class DownloadingSectionComponent implements OnDestroy {
   private settings = inject(SettingsStore);
   private cdr = inject(ChangeDetectorRef);
   private destroyRef = inject(DestroyRef);
+  private injector = inject(Injector);
+  private host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   collapsed = this.settings.get('metube_downloading_collapsed') === 'true';
   selectedCount = 0;
@@ -64,6 +77,10 @@ export class DownloadingSectionComponent implements OnDestroy {
   readonly faDownload = faDownload;
   readonly faExternalLinkAlt = faExternalLinkAlt;
   readonly faTrashAlt = faTrashAlt;
+  readonly faGripVertical = faGripVertical;
+  readonly reorderHint = REORDER_HINT;
+  /** Read out by screen readers after a move. */
+  moveAnnouncement = '';
 
   constructor() {
     this.downloads.queueChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
@@ -85,10 +102,10 @@ export class DownloadingSectionComponent implements OnDestroy {
     }
   }
 
-  // keyvalue comparator that preserves insertion order (Angular's keyvalue
-  // pipe sorts by key by default): https://github.com/angular/angular/issues/31420
-  asIsOrder() {
-    return 0;
+  // Not the keyvalue pipe: its differ only sees added, removed or changed
+  // entries, so a reordered queue would keep showing the old order.
+  rows() {
+    return Array.from(this.downloads.queue, ([key, value]) => ({ key, value }));
   }
 
   formatLabel(download: Download): string {
@@ -112,6 +129,100 @@ export class DownloadingSectionComponent implements OnDestroy {
     this.downloads
       .startByFilter('queue', (dl) => !!dl.checked)
       .subscribe((res) => this.report(res, 'Start download failed'));
+  }
+
+  private isQueued(id: string): boolean {
+    return this.downloads.queue.get(id)?.status === 'queued';
+  }
+
+  /** Drops land only among waiting downloads, never above a running one. */
+  readonly canDropAt = (index: number) => {
+    const id = Array.from(this.downloads.queue.keys())[index];
+    return id !== undefined && this.isQueued(id);
+  };
+
+  private queuedIds(): string[] {
+    return Array.from(this.downloads.queue.keys()).filter((k) => this.isQueued(k));
+  }
+
+  drop(event: CdkDragDrop<unknown>) {
+    if (event.previousIndex === event.currentIndex) {
+      return;
+    }
+    const keys = Array.from(this.downloads.queue.keys());
+    const id = keys[event.previousIndex];
+    // The row the placeholder landed on; the sort predicate makes it a waiting one.
+    const queued = this.queuedIds().filter((k) => k !== id);
+    const onto = queued.indexOf(keys[event.currentIndex]);
+    if (onto < 0) {
+      return;
+    }
+    // Dragging down lands after that row, dragging up before it.
+    queued.splice(event.currentIndex > event.previousIndex ? onto + 1 : onto, 0, id);
+    this.move(id, queued, false);
+  }
+
+  /** Keyboard reordering on the drag handle: arrows move one place, Home and End to either end. */
+  onHandleKey(event: KeyboardEvent, id: string) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      // The handle has nothing to press; say how it works rather than do nothing.
+      event.preventDefault();
+      // A live region reads only a change, so a second press flips a trailing
+      // no-break space to make the text differ.
+      this.moveAnnouncement = this.moveAnnouncement === REORDER_HINT
+          ? REORDER_HINT + String.fromCharCode(0xa0)
+          : REORDER_HINT;
+      return;
+    }
+    const queued = this.queuedIds();
+    const from = queued.indexOf(id);
+    const to = ({ ArrowUp: from - 1, ArrowDown: from + 1, Home: 0, End: queued.length - 1 } as Record<
+      string,
+      number
+    >)[event.key];
+    if (to === undefined) {
+      return;
+    }
+    event.preventDefault();
+    if (to < 0 || to >= queued.length || to === from) {
+      return;
+    }
+    queued.splice(from, 1);
+    queued.splice(to, 0, id);
+    this.move(id, queued, true);
+  }
+
+  /**
+   * Show the waiting downloads in `queued` order at once (every other row keeps
+   * its place, as on the server), then ask the server. On a failure the old
+   * order comes back; if the server refused the move it also sends the real
+   * order to every client, which wins over this guess.
+   */
+  private move(id: string, queued: string[], keepFocus: boolean) {
+    const before = this.queuedIds();
+    this.downloads.setQueueOrder(queued);
+    const index = queued.indexOf(id);
+    const title = this.downloads.queue.get(id)?.title ?? 'Download';
+    this.moveAnnouncement = `${title} moved to place ${index + 1} of ${queued.length}.`;
+    if (keepFocus) {
+      // The row's element is moved in the DOM, which drops focus from it.
+      afterNextRender(() => this.focusHandle(id), { injector: this.injector });
+    }
+    this.downloads.move(id, index).subscribe((res) => {
+      // Not actionError(): it is null for an error without a message.
+      if ((res as { status?: string } | null)?.status === 'error') {
+        this.downloads.setQueueOrder(before);
+        this.moveAnnouncement = `Could not move ${title}.`;
+      }
+      this.report(res, 'Move failed');
+    });
+  }
+
+  private focusHandle(id: string) {
+    const handles = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-drag-handle]');
+    Array.from(handles)
+      .find((el) => el.dataset['dragHandle'] === id)
+      ?.focus();
   }
 
   delDownload(id: string) {

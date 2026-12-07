@@ -169,6 +169,9 @@ importers:
       '@angular/animations':
         specifier: ^22.2.5
         version: 22.2.5(@angular/core@22.2.5(@angular/compiler@22.2.5)(rxjs@7.8.2)(zone.js@0.16.3))
+      '@angular/cdk':
+        specifier: ^22.2.6
+        version: 22.2.6(31575fdcd76c2461da240d509d191da3)
       '@angular/common':
         specifier: ^22.2.5
         version: 22.2.5(@angular/core@22.2.5(@angular/compiler@22.2.5)(rxjs@7.8.2)(zone.js@0.16.3))(rxjs@7.8.2)

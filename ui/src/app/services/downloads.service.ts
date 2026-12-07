@@ -126,6 +126,11 @@ export class DownloadsService {
       this.queue.delete(data);
       this.queueChanged.next();
     });
+    this.socket.fromEvent('reordered')
+    .pipe(takeUntilDestroyed())
+    .subscribe((strdata: string) => {
+      this.setQueueOrder(JSON.parse(strdata));
+    });
     this.socket.fromEvent('cleared')
     .pipe(takeUntilDestroyed())
     .subscribe((strdata: string) => {
@@ -229,6 +234,31 @@ export class DownloadsService {
     return this.http.post<Status>('start', {ids: ids}).pipe(
       catchError(this.handleHTTPError)
     );
+  }
+
+  /** Move a waiting download to place `index` among the waiting ones (0 starts next). */
+  public move(id: string, index: number) {
+    return this.http.post<Status>('move', { id: id, index: index }).pipe(
+      catchError(this.handleHTTPError)
+    );
+  }
+
+  /**
+   * Put the listed downloads in the order of `ids`, within the places they hold
+   * now; every other row (pending ones, which the server keeps apart) stays put.
+   */
+  public setQueueOrder(ids: string[]) {
+    const listed = ids.filter(id => this.queue.has(id));
+    const listedSet = new Set(listed);
+    const next = listed[Symbol.iterator]();
+    const entries = Array.from(this.queue.keys(), id => {
+      const key = listedSet.has(id) ? next.next().value as string : id;
+      return [key, this.queue.get(key)!] as const;
+    });
+    // Refill the same Map: components hold a reference to it.
+    this.queue.clear();
+    entries.forEach(([id, dl]) => this.queue.set(id, dl));
+    this.queueChanged.next();
   }
 
   public delById(where: State, ids: string[], deleteFiles?: boolean) {

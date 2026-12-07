@@ -445,8 +445,12 @@ describe('App', () => {
     });
   });
 
-  it('asIsOrder returns a stable comparator value (insertion order preserved)', () => {
-    expect(child(TestBed.createComponent(App), DownloadingSectionComponent).asIsOrder()).toBe(0);
+  it('the downloading section lists the queue in insertion order', () => {
+    const section = child(TestBed.createComponent(App), DownloadingSectionComponent);
+    section.downloads.queue.clear();
+    section.downloads.queue.set('z', { url: 'z' } as Download);
+    section.downloads.queue.set('a', { url: 'a' } as Download);
+    expect(section.rows().map((r) => r.key)).toEqual(['z', 'a']);
   });
 
   it('hides manual override input when disabled', () => {

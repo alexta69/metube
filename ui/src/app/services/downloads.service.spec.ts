@@ -444,6 +444,24 @@ describe('DownloadsService', () => {
     expect(service.queue.has('u1')).toBe(false);
   });
 
+  it('move() posts the id and new place', () => {
+    service.move('https://example.com/v', 2).subscribe();
+    const req = httpMock.expectOne('move');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ id: 'https://example.com/v', index: 2 });
+    req.flush({ status: 'ok' });
+  });
+
+  it('socket reordered reorders the listed rows in their places, others stay put', () => {
+    const queue = service.queue;
+    for (const url of ['a', 'p', 'b', 'c']) {
+      service.queue.set(url, { url, title: url, status: url === 'p' ? 'pending' : 'queued' } as Download);
+    }
+    socket.emit('reordered', JSON.stringify(['c', 'a', 'gone', 'b']));
+    expect(Array.from(service.queue.keys())).toEqual(['c', 'p', 'a', 'b']);
+    expect(service.queue).toBe(queue);
+  });
+
   it('socket cleared removes from done', () => {
     service.done.set('u1', {
       id: '1',
