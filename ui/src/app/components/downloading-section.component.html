@@ -39,7 +39,7 @@
                   [attr.data-drag-handle]="download.key"
                   [attr.aria-label]="'Reorder ' + download.value.title"
                   aria-describedby="queue-reorder-hint" aria-keyshortcuts="ArrowUp ArrowDown Home End"
-                  title="Drag, or use the arrow keys, Home or End, to change the order" (keydown)="onHandleKey($event, download.key)"><fa-icon [icon]="faGripVertical" /></button>
+                  title="Drag, or use the arrow keys, Home or End, to change the order" (keydown)="onHandleKey($event, download.key)" (click)="announceHint()"><fa-icon [icon]="faGripVertical" /></button>
               }
             </td>
             <td>

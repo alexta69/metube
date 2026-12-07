@@ -162,16 +162,25 @@ export class DownloadingSectionComponent implements OnDestroy {
     this.move(id, queued, false);
   }
 
+  /**
+   * The handle has nothing to press; say how it works rather than do nothing.
+   * Also on click: a screen reader in browse mode turns Enter into a click that
+   * looks like a mouse one. Only screen readers hear the hint, and a drag ends
+   * away from the handle, so it never clicks it.
+   */
+  announceHint() {
+    // A live region reads only a change, so a second press flips a trailing
+    // no-break space to make the text differ.
+    this.moveAnnouncement = this.moveAnnouncement === REORDER_HINT
+        ? REORDER_HINT + String.fromCharCode(0xa0)
+        : REORDER_HINT;
+  }
+
   /** Keyboard reordering on the drag handle: arrows move one place, Home and End to either end. */
   onHandleKey(event: KeyboardEvent, id: string) {
     if (event.key === 'Enter' || event.key === ' ') {
-      // The handle has nothing to press; say how it works rather than do nothing.
       event.preventDefault();
-      // A live region reads only a change, so a second press flips a trailing
-      // no-break space to make the text differ.
-      this.moveAnnouncement = this.moveAnnouncement === REORDER_HINT
-          ? REORDER_HINT + String.fromCharCode(0xa0)
-          : REORDER_HINT;
+      this.announceHint();
       return;
     }
     const queued = this.queuedIds();

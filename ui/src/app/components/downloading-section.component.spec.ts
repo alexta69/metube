@@ -107,6 +107,13 @@ describe('DownloadingSectionComponent', () => {
     expect(downloads.moveCalls.length).toBe(2);
   });
 
+  it('a click on the handle reads the hint and moves nothing', () => {
+    const fixture = create();
+    fixture.nativeElement.querySelector('[data-drag-handle]').click();
+    expect(fixture.componentInstance.moveAnnouncement).toContain('arrow keys');
+    expect(downloads.moveCalls).toEqual([]);
+  });
+
   it('puts the old order back and says so when a move fails', () => {
     const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
     downloads.moveResult = of({ status: 'error', msg: 'Only a download waiting in the queue can be moved.' });
