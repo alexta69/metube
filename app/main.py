@@ -411,6 +411,19 @@ def _is_within_state_dir(real_target: str) -> bool:
     return real_target == _STATE_DIR_REAL or real_target.startswith(_STATE_DIR_REAL + os.sep)
 
 
+# Downloaded files are served from MeTube's own origin, and what's in them is
+# the remote site's choice: yt-dlp keeps extensions such as svg and xml, which a
+# browser runs scripts in. A sandboxed document gets an opaque origin and no
+# scripts, so such a file opened from the download list can't act as MeTube.
+# Audio, video and raster images can't run scripts, and are left out: a
+# sandboxed media document never loads its own media, so videos would stop
+# playing in the browser.
+def _sandbox_download(content_type: str) -> bool:
+    if content_type.startswith(('video/', 'audio/')):
+        return False
+    return not (content_type.startswith('image/') and content_type != 'image/svg+xml')
+
+
 @web.middleware
 async def state_dir_guard(request, handler):
     for prefix, base in (
@@ -1593,6 +1606,18 @@ async def on_prepare(request, response):
         response.headers['Vary'] = f'{vary}, Origin'
 
 app.on_response_prepare.append(on_prepare)
+
+
+async def download_headers(request, response):
+    # A response hook, not middleware: a FileResponse picks its Content-Type
+    # only as it is prepared.
+    if not request.path.startswith((config.URL_PREFIX + 'download/', config.URL_PREFIX + 'audio_download/')):
+        return
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    if _sandbox_download(response.content_type):
+        response.headers['Content-Security-Policy'] = 'sandbox'
+
+app.on_response_prepare.append(download_headers)
 
 def isAccessLogEnabled():
     if config.ENABLE_ACCESSLOG:

@@ -628,6 +628,8 @@ async def test_download_blocks_state_dir_files(monkeypatch):
     # gets mangled into a false 404.
     percent_filename = "100% done.mp4"
     (download_dir / percent_filename).write_bytes(b"percent video")
+    svg_filename = "poc.svg"
+    (download_dir / svg_filename).write_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>")
 
     monkeypatch.setattr(main.config, "STATE_DIR", str(state_dir))
     monkeypatch.setattr(main, "_STATE_DIR_REAL", os.path.realpath(str(state_dir)))
@@ -640,6 +642,20 @@ async def test_download_blocks_state_dir_files(monkeypatch):
             allowed = await client.get("/download/video.mp4")
             assert allowed.status == 200
             assert await allowed.read() == b"video"
+            # A downloaded file is the remote site's content on MeTube's origin:
+            # it must never run scripts there (an .svg or .xml can). Media
+            # can't, and a sandboxed media document wouldn't play.
+            assert allowed.headers["X-Content-Type-Options"] == "nosniff"
+            assert "Content-Security-Policy" not in allowed.headers
+
+            svg = await client.get("/download/" + svg_filename)
+            assert svg.status == 200
+            assert svg.headers["Content-Type"] == "image/svg+xml"
+            assert svg.headers["Content-Security-Policy"] == "sandbox"
+
+            # The app itself is not sandboxed.
+            index = await client.get("/")
+            assert "Content-Security-Policy" not in index.headers
 
             percent_resp = await client.get("/download/" + quote(percent_filename))
             assert percent_resp.status == 200
@@ -648,6 +664,7 @@ async def test_download_blocks_state_dir_files(monkeypatch):
         (state_dir / "cookies.txt").unlink(missing_ok=True)
         (download_dir / "video.mp4").unlink(missing_ok=True)
         (download_dir / percent_filename).unlink(missing_ok=True)
+        (download_dir / svg_filename).unlink(missing_ok=True)
         state_dir.rmdir()
 
 # --- CORS (issue #155) -------------------------------------------------------
@@ -1280,3 +1297,18 @@ async def test_add_refuses_malformed_fields_with_400(mock_dqueue, field, value):
 async def test_browse_refuses_negative_item_limit(mock_dqueue):
     with pytest.raises(web.HTTPBadRequest):
         await main.browse(_json_request({"url": "https://example.com/list", "playlist_item_limit": -3}))
+
+
+@pytest.mark.parametrize("content_type, sandboxed", [
+    ("video/mp4", False),
+    ("audio/mpeg", False),
+    ("image/jpeg", False),
+    ("image/webp", False),
+    ("image/svg+xml", True),
+    ("application/xml", True),
+    ("text/html", True),
+    ("text/plain", True),
+    ("application/octet-stream", True),
+])
+def test_downloads_that_can_run_scripts_are_sandboxed(content_type, sandboxed):
+    assert main._sandbox_download(content_type) is sandboxed
