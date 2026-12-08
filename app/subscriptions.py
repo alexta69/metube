@@ -20,7 +20,7 @@ import bg_tasks
 from dl_formats import merge_ytdl_option_layers
 from download_options import DownloadOptions
 from state_store import AtomicJsonStore, read_legacy_shelf
-from url_guard import validate_url, download_proxies
+from url_guard import validate_url, download_proxies, socket_guard_scope
 
 log = logging.getLogger("subscriptions")
 
@@ -51,6 +51,53 @@ def _impersonate_opt(ytdl_options: dict) -> dict:
             opts["impersonate"]
         )
     return opts
+
+
+# The image ships yt-dlp's bgutil PO token provider and starts it on loopback
+# (docker-entrypoint.sh); the plugin dials this URL unless pointed elsewhere.
+# Without a token YouTube serves 403s, so the connect-time guard has to let the
+# download subprocess reach it.
+_POT_PROVIDER_DEFAULT_URL = "http://127.0.0.1:4416"
+
+# extractor-arg keys the bgutil HTTP provider reads its base URL from: the
+# current one first, then the deprecated form it still honours.
+_POT_PROVIDER_BASE_URL_ARGS = (
+    ("youtubepot-bgutilhttp", "base_url"),
+    ("youtube", "getpot_bgutil_baseurl"),
+)
+
+
+def _pot_provider_urls(ytdl_opts: dict) -> tuple:
+    """Every PO token provider endpoint this download may dial: the bundled one,
+    plus any the operator pointed yt-dlp at through ``extractor_args``. The
+    bundled server runs either way, so it stays allowed even when a base URL is
+    configured."""
+    urls = [_POT_PROVIDER_DEFAULT_URL]
+    extractor_args = ytdl_opts.get("extractor_args")
+    if isinstance(extractor_args, dict):
+        for ie_key, arg in _POT_PROVIDER_BASE_URL_ARGS:
+            section = extractor_args.get(ie_key)
+            values = section.get(arg) if isinstance(section, dict) else None
+            if values:
+                urls.append(values[0])
+    return tuple(urls)
+
+def extraction_guard(config, ytdl_opts: dict):
+    """The connect-time socket guard, for an extraction run on the calling thread.
+
+    Extraction runs in the main process, outside the download subprocess's
+    process-wide guard, and yt-dlp follows redirects and re-resolves hostnames
+    while it extracts. ``validate_url`` only checked the submitted URL, so
+    without this a redirect or a rebinding hostname reached internal hosts, and
+    the error or title that came back told the requester what answered there.
+    *ytdl_opts* are the options the extraction runs with: they name the proxy and
+    PO token provider it is allowed to dial.
+    """
+    return socket_guard_scope(
+        getattr(config, "ALLOW_PRIVATE_ADDRESSES", False),
+        proxy_urls=(ytdl_opts.get("proxy"),),
+        service_urls=_pot_provider_urls(ytdl_opts),
+    )
 
 
 def _build_ydl_params(
@@ -119,17 +166,19 @@ def extract_flat_playlist(
 ):
     """Return (info_dict, entries_list) for playlist/channel URLs."""
     params = _build_ydl_params(config, playlistend=playlistend, extra_opts=extra_opts)
-    with yt_dlp.YoutubeDL(params=params) as ydl:
-        info = ydl.extract_info(url, download=False)
+    with extraction_guard(config, params):
+        with yt_dlp.YoutubeDL(params=params) as ydl:
+            info = ydl.extract_info(url, download=False)
+        entries = (info or {}).get("entries") or []
+        # A lazy playlist fetches as it is iterated, so this belongs under the guard too.
+        if isinstance(entries, types.GeneratorType):
+            entries = list(entries)
     if not info:
         return None, []
     etype = info.get("_type") or "video"
     if etype == "video":
         return info, []
     if etype in ("playlist", "channel"):
-        entries = info.get("entries") or []
-        if isinstance(entries, types.GeneratorType):
-            entries = list(entries)
         # Drop None placeholders from incomplete flat playlists
         entries = [e for e in entries if e]
         media_entries = [e for e in entries if _is_media_entry(e)]

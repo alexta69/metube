@@ -12,21 +12,18 @@ This module provides two layers:
   the download subprocess, which re-validates every resolved address and so
   covers redirects, DNS rebinding, and media URLs yt-dlp derives from remote
   metadata — for any backend that resolves through Python's socket module.
+  ``socket_guard_scope`` applies it to one thread of the main process.
 
 Known limitations — network isolation (e.g. Docker) remains the backstop for
 all of these:
 
-* The socket guard is installed only in the download subprocess. Metadata
-  extraction (``ytdl.DownloadQueue.__extract_info``) runs in the main process,
-  where installing a process-wide guard would reject the server's own bind on
-  ``HOST=0.0.0.0``. So extraction — which also follows redirects — is covered
-  only by ``validate_url`` at ingress, not at connect time; a redirect from an
-  allowed host to an internal one during extraction is not blocked (a lower-
-  impact, blind SSRF, since the extraction response is not written to disk).
-  The one main-process pass that *does* write a fetched response to disk — the
-  playlist/channel metadata files (``__write_feed_metadata``), whose thumbnail
-  URL comes from the feed — runs under ``socket_guard_scope``, the same guard
-  applied to the calling thread only.
+* The process-wide guard is installed only in the download subprocess: in the
+  main process it would reject the server's own bind on ``HOST=0.0.0.0``. The
+  main process fetches too — metadata extraction for adds, browsing and
+  subscription scans, which follows redirects, and the playlist/channel metadata
+  files (``__write_feed_metadata``), whose thumbnail URL comes from the feed — so
+  each of those runs under ``socket_guard_scope``, the same guard applied to the
+  calling thread only.
 * Native resolvers (curl_cffi/libcurl via ``--impersonate``) resolve outside
   Python's socket module and bypass the connect-time guard entirely.
 * When a proxy carries the fetch and resolves hostnames itself (an HTTP proxy,

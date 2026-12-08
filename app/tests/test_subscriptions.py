@@ -1421,6 +1421,46 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ExtractFlatPlaylistTests(unittest.TestCase):
+    def _assert_guarded(self):
+        import socket
+        with self.assertRaises(socket.gaierror):
+            socket.getaddrinfo("127.0.0.1", 80)
+
+    def test_extraction_runs_under_the_socket_guard(self):
+        """A scan follows redirects in the main process: every connection it makes,
+        including those made while a lazy playlist is iterated, must be checked."""
+        test = self
+        iterated = []
+
+        def lazy_entries():
+            test._assert_guarded()
+            iterated.append(True)
+            yield {"_type": "url", "id": "v1", "title": "One", "duration": 1,
+                   "webpage_url": "https://example.com/v1"}
+
+        class FakeYDL:
+            def __init__(self, params=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def extract_info(self, url, download=False):
+                test._assert_guarded()
+                return {"_type": "playlist", "entries": lazy_entries()}
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(subscriptions.yt_dlp, "YoutubeDL", FakeYDL, create=True):
+            info, entries = extract_flat_playlist(_Config(tmp), "https://example.com/pl", 5)
+
+        self.assertEqual(iterated, [True])
+        self.assertEqual([e["id"] for e in entries], ["v1"])
+        import socket
+        socket.getaddrinfo("127.0.0.1", 80)  # outside the scan: untouched
+
     def test_descends_one_level_when_root_entries_are_nested_collections(self):
         responses = iter(
             [

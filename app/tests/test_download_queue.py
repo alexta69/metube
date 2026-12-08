@@ -1624,6 +1624,73 @@ async def test_feed_thumbnail_cannot_reach_internal_hosts(dq_env, redirect):
     assert _written_files(dq_env.DOWNLOAD_DIR) == ["My Playlist.info.json"]
 
 
+def _serve_redirect_to_internal(hits):
+    """A loopback server whose /start redirects to /secret on itself."""
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Location", "/secret")
+                self.end_headers()
+                return
+            body = b"<html><head><title>internal admin</title></head></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.mark.asyncio
+async def test_extraction_cannot_reach_internal_hosts(dq_env):
+    """The metadata pass runs in the main process, outside the download
+    subprocess's guard. A submitted URL that passed validate_url (here: as if it
+    were a public host that redirects inward, or a rebinding name) must still not
+    connect to an internal address, and the error must not say what answered."""
+    hits: list = []
+    server = _serve_redirect_to_internal(hits)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/start"
+        dq = DownloadQueue(dq_env, AsyncMock())
+        with patch("ytdl.validate_url", return_value=None):
+            result = await dq.add(url, DownloadOptions(auto_start=False))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert hits == []
+    assert result["status"] == "error"
+    assert "internal admin" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_extraction_reaches_internal_hosts_when_private_addresses_allowed(dq_env):
+    """ALLOW_PRIVATE_ADDRESSES still lets extraction reach the LAN."""
+    dq_env.ALLOW_PRIVATE_ADDRESSES = True
+    hits: list = []
+    server = _serve_redirect_to_internal(hits)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/start"
+        dq = DownloadQueue(dq_env, AsyncMock())
+        await dq.add(url, DownloadOptions(auto_start=False))
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert hits[:2] == ["/start", "/secret"]
+
+
 @pytest.mark.asyncio
 async def test_extraction_pass_never_writes_feed_metadata(dq_env):
     """The classification pass must not produce files: it runs before the add is

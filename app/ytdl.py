@@ -27,8 +27,11 @@ import format_catalog
 from music_metadata import MusicMetadataPreProcessor
 from datetime import datetime
 from state_store import AtomicJsonStore, from_json_compatible, read_legacy_shelf, to_json_compatible
-from subscriptions import _entry_id, annotate_feed_entry, is_channel_extraction, unexpected_ytdl_error
-from url_guard import validate_url, install_socket_guard, socket_guard_scope, download_proxies
+from subscriptions import (
+    _entry_id, _pot_provider_urls, annotate_feed_entry, extraction_guard, is_channel_extraction,
+    unexpected_ytdl_error,
+)
+from url_guard import validate_url, install_socket_guard, download_proxies
 from urllib.parse import urlsplit
 
 log = logging.getLogger('ytdl')
@@ -128,36 +131,6 @@ class _ExtractYtdlLogger(_DownloadYtdlLogger):
 # vanish in the child can deadlock it silently before it does any work. This
 # app creates background threads (executors, notifier callbacks) well before
 # any download starts, so forcing fork there reproduces exactly that hazard.
-# The image ships yt-dlp's bgutil PO token provider and starts it on loopback
-# (docker-entrypoint.sh); the plugin dials this URL unless pointed elsewhere.
-# Without a token YouTube serves 403s, so the connect-time guard has to let the
-# download subprocess reach it.
-_POT_PROVIDER_DEFAULT_URL = 'http://127.0.0.1:4416'
-
-# extractor-arg keys the bgutil HTTP provider reads its base URL from: the
-# current one first, then the deprecated form it still honours.
-_POT_PROVIDER_BASE_URL_ARGS = (
-    ('youtubepot-bgutilhttp', 'base_url'),
-    ('youtube', 'getpot_bgutil_baseurl'),
-)
-
-
-def _pot_provider_urls(ytdl_opts: dict) -> tuple:
-    """Every PO token provider endpoint this download may dial: the bundled one,
-    plus any the operator pointed yt-dlp at through ``extractor_args``. The
-    bundled server runs either way, so it stays allowed even when a base URL is
-    configured."""
-    urls = [_POT_PROVIDER_DEFAULT_URL]
-    extractor_args = ytdl_opts.get('extractor_args')
-    if isinstance(extractor_args, dict):
-        for ie_key, arg in _POT_PROVIDER_BASE_URL_ARGS:
-            section = extractor_args.get(ie_key)
-            values = section.get(arg) if isinstance(section, dict) else None
-            if values:
-                urls.append(values[0])
-    return tuple(urls)
-
-
 _MP_CTX = (
     multiprocessing.get_context("fork")
     if sys.platform.startswith("linux") and "fork" in multiprocessing.get_all_start_methods()
@@ -1779,11 +1752,6 @@ class DownloadQueue:
         return opts
 
     def __extract_info(self, url, ytdl_options_presets=None, ytdl_options_overrides=None, logger=None, video_password=None):
-        # NOTE: extraction runs in the main process, so the connect-time socket
-        # guard (installed only in the download subprocess) does not apply here.
-        # The ingress validate_url check guards the submitted URL, but redirects
-        # followed during extraction are not re-validated. See url_guard's module
-        # docstring for why the guard can't be installed process-wide.
         debug_logging = logging.getLogger().isEnabledFor(logging.DEBUG)
         user_opts = self._build_ytdl_options(ytdl_options_presets, ytdl_options_overrides, video_password)
         params = {
@@ -1809,7 +1777,10 @@ class DownloadQueue:
         imp = user_opts.get('impersonate')
         if imp is not None:
             params['impersonate'] = yt_dlp.networking.impersonate.ImpersonateTarget.from_str(imp)
-        return yt_dlp.YoutubeDL(params=params).extract_info(url, download=False)
+        # Extraction runs in the main process, outside the download subprocess's
+        # socket guard, and follows redirects: guard this thread while it runs.
+        with extraction_guard(self.config, user_opts):
+            return yt_dlp.YoutubeDL(params=params).extract_info(url, download=False)
 
     def __calc_download_path(self, download_type, folder):
         base_directory = self.config.AUDIO_DOWNLOAD_DIR if download_type == 'audio' else self.config.DOWNLOAD_DIR
@@ -1944,11 +1915,7 @@ class DownloadQueue:
         # this is the main process, outside the download subprocess's socket
         # guard, fetching a thumbnail URL the feed chose and saving the response
         # where /download serves it — so it gets that guard, for this thread.
-        with socket_guard_scope(
-            self.config.ALLOW_PRIVATE_ADDRESSES,
-            proxy_urls=(user_opts.get('proxy'),),
-            service_urls=_pot_provider_urls(user_opts),
-        ):
+        with extraction_guard(self.config, user_opts):
             _ConfinedYoutubeDL(
                 params=params, allowed_roots=(dldirectory, self.config.TEMP_DIR),
                 state_dir=self.config.STATE_DIR,
