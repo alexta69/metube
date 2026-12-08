@@ -1458,9 +1458,9 @@ _PLAYLIST_FEED = {
 
 @pytest.mark.parametrize("feed, option, template, expected, resolved", [
     (_CHANNEL_FEED, "OUTPUT_TEMPLATE_CHANNEL", "%(channel)s/%(title)s.%(ext)s",
-     "Vanessa/%(upload_date)s .%(title)s.%(ext)s", "Vanessa/20240102 .One.mp4"),
+     "Vanessa/%(upload_date)s %(title)s.%(ext)s", "Vanessa/20240102 One.mp4"),
     (_PLAYLIST_FEED, "OUTPUT_TEMPLATE_PLAYLIST", "%(playlist_title)s/%(title)s.%(ext)s",
-     "My Playlist/%(upload_date)s .%(title)s.%(ext)s", "My Playlist/20240102 .One.mp4"),
+     "My Playlist/%(upload_date)s %(title)s.%(ext)s", "My Playlist/20240102 One.mp4"),
 ])
 @pytest.mark.asyncio
 async def test_custom_name_prefix_applies_to_feed_downloads(dq_env, feed, option, template, expected, resolved):
@@ -1514,7 +1514,7 @@ def test_custom_name_prefix_applies_to_chapter_files(dq_env):
         download._download()
 
     assert captured["outtmpl"]["chapter"] == (
-        "%(upload_date)s .%(title)s - %(section_number)02d - %(section_title)s.%(ext)s"
+        "%(upload_date)s %(title)s - %(section_number)02d - %(section_title)s.%(ext)s"
     )
 
 

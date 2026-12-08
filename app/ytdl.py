@@ -437,10 +437,18 @@ def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str,
     return template
 
 
+def _join_prefix(prefix: str, name: str) -> str:
+    """*prefix* before *name*, with a '.' between them unless the prefix already
+    ends in a separator: "Show - " gives "Show - Title", not "Show - .Title" (#994)."""
+    if prefix[-1:].isspace() or prefix.endswith(('-', '_', '.')):
+        return f'{prefix}{name}'
+    return f'{prefix}.{name}'
+
+
 def _prefix_outtmpl_basename(template: str, prefix: str) -> str:
     """Put *prefix* on the final path component, keeping '/' separators."""
     directory, _, name = template.rpartition('/')
-    return f'{directory}/{prefix}.{name}' if directory else f'{prefix}.{name}'
+    return f'{directory}/{_join_prefix(prefix, name)}' if directory else _join_prefix(prefix, name)
 
 
 _MAX_ENTRY_SANITIZE_DEPTH = 64
@@ -616,8 +624,8 @@ class DownloadInfo:
         audio_tags='with_cover',
         video_password=None,
     ):
-        self.id = id if len(custom_name_prefix) == 0 else f'{custom_name_prefix}.{id}'
-        self.title = title if len(custom_name_prefix) == 0 else f'{custom_name_prefix}.{title}'
+        self.id = id if len(custom_name_prefix) == 0 else _join_prefix(custom_name_prefix, id)
+        self.title = title if len(custom_name_prefix) == 0 else _join_prefix(custom_name_prefix, title)
         self.url = url
         self.quality = quality
         self.download_type = download_type
@@ -1840,7 +1848,7 @@ class DownloadQueue:
             if feed_item:
                 output = _prefix_outtmpl_basename(output, dl.custom_name_prefix)
             else:
-                output = f'{dl.custom_name_prefix}.{output}'
+                output = _join_prefix(dl.custom_name_prefix, output)
         ytdl_options = self._build_ytdl_options(
             getattr(dl, 'ytdl_options_presets', None),
             getattr(dl, 'ytdl_options_overrides', {}) or {},

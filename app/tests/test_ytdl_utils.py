@@ -30,13 +30,37 @@ from ytdl import (
     MusicMetadataPreProcessor,
     _compact_persisted_entry,
     _convert_srt_to_txt_file,
+    _join_prefix,
     _pot_provider_urls,
+    _prefix_outtmpl_basename,
     _AlbumArtistPostProcessor,
     _resolve_outtmpl_fields,
     _sanitize_entry,
     _sanitize_path_component,
     _short_title_for_failed_url,
 )
+
+class JoinPrefixTests(unittest.TestCase):
+    def test_dot_separates_a_prefix_without_its_own_separator(self):
+        self.assertEqual(_join_prefix("Show", "Title.mp4"), "Show.Title.mp4")
+        self.assertEqual(_join_prefix("%(upload_date)s", "%(title)s"), "%(upload_date)s.%(title)s")
+
+    def test_prefix_ending_in_a_separator_gets_no_dot(self):
+        """Issue #994: "Show - " gave "Show - .Title"."""
+        for prefix in ("Show - ", "Show ", "Show-", "Show_", "Show."):
+            self.assertEqual(_join_prefix(prefix, "Title"), prefix + "Title")
+
+    def test_download_info_title_and_output_template(self):
+        info = DownloadInfo(
+            id="v1", title="One", url="https://example.com/v1", quality="best",
+            download_type="video", codec="auto", format="any", folder="",
+            custom_name_prefix="Show - ", error=None, entry=None,
+            playlist_item_limit=0, split_by_chapters=False, chapter_template="",
+        )
+        self.assertEqual(info.title, "Show - One")
+        self.assertEqual(_prefix_outtmpl_basename("Show/%(title)s.%(ext)s", "Show - "),
+                         "Show/Show - %(title)s.%(ext)s")
+
 
 class AlbumArtistPostProcessorTests(unittest.TestCase):
     def setUp(self):
