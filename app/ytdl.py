@@ -1782,6 +1782,21 @@ class DownloadQueue:
         with extraction_guard(self.config, user_opts):
             return yt_dlp.YoutubeDL(params=params).extract_info(url, download=False)
 
+    def __temp_dir_for(self, dldirectory):
+        """The temp directory for a download going to *dldirectory*.
+
+        yt-dlp takes a finished file at the temp path for this run's own output:
+        it skips the download and moves that file to the target. TEMP_DIR
+        defaults to the download directory, so a download into a subfolder
+        would claim a same-named file already finished in the root, report it
+        as done with the options it asked for, and move it out of the root
+        (#1140). When TEMP_DIR is a download root, a download keeps its temp
+        files in its own folder, as the yt-dlp CLI does without a temp path.
+        """
+        temp_dir = os.path.realpath(self.config.TEMP_DIR)
+        roots = {os.path.realpath(self.config.DOWNLOAD_DIR), os.path.realpath(self.config.AUDIO_DOWNLOAD_DIR)}
+        return dldirectory if temp_dir in roots else self.config.TEMP_DIR
+
     def __calc_download_path(self, download_type, folder):
         base_directory = self.config.AUDIO_DOWNLOAD_DIR if download_type == 'audio' else self.config.DOWNLOAD_DIR
         if folder:
@@ -1835,7 +1850,7 @@ class DownloadQueue:
         if playlist_item_limit > 0:
             log.info(f'playlist limit is set. Processing only first {playlist_item_limit} entries')
             ytdl_options['playlistend'] = playlist_item_limit
-        download = Download(dldirectory, self.config.TEMP_DIR, output, output_chapter, dl.quality, dl.format, ytdl_options, dl, allow_private=self.config.ALLOW_PRIVATE_ADDRESSES, state_dir=self.config.STATE_DIR)
+        download = Download(dldirectory, self.__temp_dir_for(dldirectory), output, output_chapter, dl.quality, dl.format, ytdl_options, dl, allow_private=self.config.ALLOW_PRIVATE_ADDRESSES, state_dir=self.config.STATE_DIR)
         is_upcoming = (
             getattr(dl, 'live_status', None) == 'is_upcoming'
             or getattr(dl, 'status', None) == 'scheduled'

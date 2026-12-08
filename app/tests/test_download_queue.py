@@ -763,6 +763,77 @@ async def test_playlist_folder_error_is_reported_once(dq_env):
     assert list(dq.pending.items()) == []
 
 
+def _run_in_process(download):
+    download.status_queue = MagicMock()
+    with patch("ytdl.os.setpgrp", create=True), patch("ytdl.signal.set_wakeup_fd"), \
+            patch("ytdl.signal.signal"):
+        download._download()
+
+
+@pytest.mark.asyncio
+async def test_download_into_folder_never_claims_a_finished_file_in_the_root(dq_env):
+    """Issue #1140: with TEMP_DIR left at the download directory, yt-dlp took a
+    same-named file already finished in the root for this run's own output: it
+    skipped the download and moved that file into the requested folder."""
+    import http.server
+    import threading
+
+    body = b"\x00" * 2048
+    downloads: list = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if "Range" not in self.headers:
+                downloads.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    dq_env.ALLOW_PRIVATE_ADDRESSES = True
+    dq_env.YTDL_OPTIONS = {"quiet": True}
+    root = dq_env.DOWNLOAD_DIR
+    url = f"http://127.0.0.1:{server.server_port}/clip.mp4"
+    entry = {"_type": "video", "id": "clip", "title": "clip", "ext": "mp4", "url": url, "webpage_url": url}
+    try:
+        dq = DownloadQueue(dq_env, AsyncMock())
+        await dq.add_entry(entry, DownloadOptions(auto_start=False))
+        _run_in_process(dq.pending.get(url))
+        assert os.path.exists(os.path.join(root, "clip.mp4"))
+        first_hits = len(downloads)
+
+        os.makedirs(os.path.join(root, "Shows"))
+        dq = DownloadQueue(dq_env, AsyncMock())
+        await dq.add_entry(entry, DownloadOptions(folder="Shows", auto_start=False))
+        second = dq.pending.get(url)
+        assert second.temp_dir == os.path.realpath(os.path.join(root, "Shows"))
+        _run_in_process(second)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(downloads) > first_hits
+    assert os.path.exists(os.path.join(root, "clip.mp4"))
+    assert os.path.exists(os.path.join(root, "Shows", "clip.mp4"))
+
+
+@pytest.mark.asyncio
+async def test_dedicated_temp_dir_is_kept(dq_env, tmp_path):
+    dq_env.TEMP_DIR = str(tmp_path / "temp")
+    url = "https://example.com/watch?v=1"
+    os.makedirs(os.path.join(dq_env.DOWNLOAD_DIR, "Shows"))
+    entry = {"_type": "video", "id": "vid1", "title": "Test Video", "url": url, "webpage_url": url}
+    dq = DownloadQueue(dq_env, AsyncMock())
+    await dq.add_entry(entry, DownloadOptions(folder="Shows", auto_start=False))
+    assert dq.pending.get(url).temp_dir == dq_env.TEMP_DIR
+
+
 @pytest.mark.asyncio
 async def test_saved_download_that_cannot_be_restored_is_kept_as_failed(dq_env):
     url = "https://example.com/watch?v=1"
