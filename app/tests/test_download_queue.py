@@ -1313,6 +1313,10 @@ async def test_extract_info_preset_null_download_archive_overrides_global(dq_env
     class FakeYoutubeDL:
         def __init__(self, params=None):
             captured_params.append(params)
+            self.params = dict(params or {})
+
+        def close(self):
+            pass
 
         def extract_info(self, url, download=False):
             return {
@@ -1352,6 +1356,10 @@ async def test_extract_info_metube_extract_keys_win_over_preset(dq_env):
     class FakeYoutubeDL:
         def __init__(self, params=None):
             captured_params.append(params)
+            self.params = dict(params or {})
+
+        def close(self):
+            pass
 
         def extract_info(self, url, download=False):
             return {
@@ -1772,6 +1780,10 @@ async def test_extraction_pass_never_writes_feed_metadata(dq_env):
     class FakeYoutubeDL:
         def __init__(self, params=None):
             captured.append(params)
+            self.params = dict(params or {})
+
+        def close(self):
+            pass
 
         def extract_info(self, url, download=False):
             return {"_type": "video", "id": "v", "title": "V", "url": url, "webpage_url": url}
@@ -2541,3 +2553,98 @@ def test_record_from_an_old_version_gets_every_default():
         assert getattr(info, name) == default, name
     info.subtitle_files.append("x")
     assert _DOWNLOAD_INFO_DEFAULTS["subtitle_files"] == []
+
+
+# #1144: every YoutubeDL the main process builds must be closed, or its
+# connection pool leaks two sockets per add until the process runs out of file
+# descriptors. These use a real YoutubeDL with only the network call stubbed,
+# since what they check is YoutubeDL's own close().
+
+
+def _spy_on_close():
+    """Patch YoutubeDL.close to record each instance closed, then really close it."""
+    real_close = yt_dlp.YoutubeDL.close
+    closed = []
+
+    def close(self):
+        closed.append(self)
+        return real_close(self)
+
+    return patch.object(yt_dlp.YoutubeDL, "close", close), closed
+
+
+@pytest.mark.asyncio
+async def test_extraction_closes_its_youtubedl(dq_env):
+    def extract_info(self, url, download=False):
+        self._request_director  # open the connection pool, as a real request does
+        return {"_type": "video", "id": url[-1], "title": "Clip", "url": url, "webpage_url": url}
+
+    patcher, closed = _spy_on_close()
+    dq = DownloadQueue(dq_env, AsyncMock())
+    with patcher, patch.object(yt_dlp.YoutubeDL, "extract_info", extract_info):
+        for url in ("https://example.com/watch?v=1", "https://example.com/watch?v=2"):
+            result = await dq.add(url, DownloadOptions(auto_start=False))
+            assert result["status"] == "ok"
+
+    assert len(closed) == 2
+    assert all("_request_director" not in ydl.__dict__ for ydl in closed)
+
+
+@pytest.mark.asyncio
+async def test_failed_extraction_still_closes_its_youtubedl(dq_env):
+    def extract_info(self, url, download=False):
+        raise yt_dlp.utils.DownloadError("Video unavailable")
+
+    patcher, closed = _spy_on_close()
+    dq = DownloadQueue(dq_env, AsyncMock())
+    with patcher, patch.object(yt_dlp.YoutubeDL, "extract_info", extract_info):
+        result = await dq.add("https://example.com/watch?v=gone", DownloadOptions(auto_start=False))
+
+    assert result["status"] == "error"
+    assert len(closed) == 1
+
+
+@pytest.mark.asyncio
+async def test_closing_the_extractor_leaves_the_cookies_file_alone(dq_env):
+    """close() would write the cookie jar back to cookiefile, in place, on every
+    add and from concurrent extractions. The main process never wrote it before
+    the fix and must not start."""
+    cookiefile = os.path.join(dq_env.STATE_DIR, "cookies.txt")
+    original = (
+        "# Netscape HTTP Cookie File\n"
+        ".example.com\tTRUE\t/\tTRUE\t2147483647\tSID\tsecret\n"
+    )
+    with open(cookiefile, "w") as f:
+        f.write(original)
+    dq_env.YTDL_OPTIONS = {"cookiefile": cookiefile}
+
+    def extract_info(self, url, download=False):
+        self.cookiejar  # load the jar, as a real extraction does
+        return {"_type": "video", "id": "1", "title": "Clip", "url": url, "webpage_url": url}
+
+    patcher, closed = _spy_on_close()
+    dq = DownloadQueue(dq_env, AsyncMock())
+    with patcher, patch.object(yt_dlp.YoutubeDL, "extract_info", extract_info):
+        result = await dq.add("https://example.com/watch?v=1", DownloadOptions(auto_start=False))
+
+    assert result["status"] == "ok"
+    assert len(closed) == 1
+    with open(cookiefile) as f:
+        assert f.read() == original
+    # Only the closed instance's params lost cookiefile, not the configuration.
+    assert dq_env.YTDL_OPTIONS == {"cookiefile": cookiefile}
+
+
+@pytest.mark.asyncio
+async def test_feed_metadata_writer_closes_its_youtubedl(dq_env):
+    import ytdl as ytdl_module
+    dq_env.YTDL_OPTIONS = {"writeinfojson": True}
+    patcher, closed = _spy_on_close()
+    dq = DownloadQueue(dq_env, AsyncMock())
+    with patcher, \
+         patch.object(DownloadQueue, "_DownloadQueue__extract_info", _feed_extract(_PLAYLIST_FEED)), \
+         patch.object(DownloadQueue, "_DownloadQueue__start_download", new=AsyncMock()):
+        result = await dq.add("https://example.com/playlist?list=PL123", DownloadOptions(auto_start=False))
+
+    assert result["status"] == "ok"
+    assert any(isinstance(ydl, ytdl_module._ConfinedYoutubeDL) for ydl in closed)
