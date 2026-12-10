@@ -10,6 +10,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgbActiveModal } from '@ng-bootstrap/ng-bootstrap';
 import { BrowseEntry, BrowsePayload, DownloadsService } from '../services/downloads.service';
 import { Checkable } from '../interfaces';
+import { formatDuration as formatSeconds } from '../pipes';
 import { SelectAllCheckboxComponent } from './master-checkbox.component';
 import { ItemCheckboxComponent } from './slave-checkbox.component';
 
@@ -162,14 +163,7 @@ export class PlaylistBrowserComponent implements OnInit {
   }
 
   formatDuration(seconds: number | null): string {
-    if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
-      return '';
-    }
-    const total = Math.round(seconds);
-    const h = Math.floor(total / 3600);
-    const m = Math.floor((total % 3600) / 60);
-    const s = String(total % 60).padStart(2, '0');
-    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+    return formatSeconds(seconds);
   }
 
   addSelected(): void {
