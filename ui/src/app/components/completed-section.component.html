@@ -24,6 +24,7 @@
           <th scope="col">Type</th>
           <th scope="col">Quality</th>
           <th scope="col">Codec / Format</th>
+          <th scope="col">Duration</th>
           <th scope="col">File Size</th>
           <th scope="col">Downloaded</th>
           <th scope="col" style="width: 8rem;"></th>
@@ -99,6 +100,7 @@
             <td class="text-nowrap">
               {{ formatCodecLabel(entry[1]) }}
             </td>
+            <td class="text-nowrap">{{ entry[1].duration | duration }}</td>
             <td>
               @if (entry[1].size) {
                 <span>{{ entry[1].size | fileSize }}</span>
@@ -136,6 +138,7 @@
                 getChapterFileName(chapterFile.filename) }}</a>
             </div>
           </td>
+          <td></td>
           <td></td>
           <td></td>
           <td></td>

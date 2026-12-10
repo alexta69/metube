@@ -33,7 +33,7 @@ import {
   formatQualityLabel,
 } from '../catalog-labels';
 import { Download, Status } from '../interfaces';
-import { FileSizePipe } from '../pipes';
+import { DurationPipe, FileSizePipe } from '../pipes';
 import { ADD_REQUEST_CONCURRENCY, DownloadsService } from '../services/downloads.service';
 import { SettingsStore } from '../services/settings-store.service';
 import { ToastService } from '../services/toast.service';
@@ -53,6 +53,7 @@ import { ItemCheckboxComponent } from './slave-checkbox.component';
     FontAwesomeModule,
     NgbTooltip,
     FileSizePipe,
+    DurationPipe,
     SelectAllCheckboxComponent,
     ItemCheckboxComponent,
   ],
