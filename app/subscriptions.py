@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import logging
 import os
@@ -100,6 +101,28 @@ def extraction_guard(config, ytdl_opts: dict):
     )
 
 
+@contextlib.contextmanager
+def closing_ydl(ydl):
+    """Use *ydl*, then close it to release its HTTP connections.
+
+    A YoutubeDL keeps its connection pool open until close(). In the
+    long-lived main process, one left to the garbage collector kept its
+    sockets in CLOSE_WAIT, two per extraction, until the process ran out of
+    file descriptors and every request failed (#1144).
+
+    close() also writes the cookie jar back to ``cookiefile``. The main process
+    should not: it would rewrite the shared cookies file in place on every
+    extraction, from concurrent threads, could put a stale jar over cookies
+    just uploaded, and raises once the extraction has already succeeded when
+    the file is read-only (a ``:ro`` mount). So that write is skipped.
+    """
+    try:
+        yield ydl
+    finally:
+        ydl.params.pop("cookiefile", None)
+        ydl.close()
+
+
 def _build_ydl_params(
     config, *, playlistend: Optional[int] = None, extra_opts: Optional[dict[str, Any]] = None
 ) -> dict:
@@ -166,11 +189,12 @@ def extract_flat_playlist(
 ):
     """Return (info_dict, entries_list) for playlist/channel URLs."""
     params = _build_ydl_params(config, playlistend=playlistend, extra_opts=extra_opts)
-    with extraction_guard(config, params):
-        with yt_dlp.YoutubeDL(params=params) as ydl:
-            info = ydl.extract_info(url, download=False)
+    with extraction_guard(config, params), closing_ydl(yt_dlp.YoutubeDL(params=params)) as ydl:
+        info = ydl.extract_info(url, download=False)
         entries = (info or {}).get("entries") or []
-        # A lazy playlist fetches as it is iterated, so this belongs under the guard too.
+        # A lazy playlist fetches as it is iterated, through this instance, so
+        # this belongs under the guard too, and before it is closed: iterated
+        # afterwards, it would open a connection pool that nothing closes.
         if isinstance(entries, types.GeneratorType):
             entries = list(entries)
     if not info:

@@ -2648,3 +2648,57 @@ async def test_feed_metadata_writer_closes_its_youtubedl(dq_env):
 
     assert result["status"] == "ok"
     assert any(isinstance(ydl, ytdl_module._ConfinedYoutubeDL) for ydl in closed)
+
+
+# The subscription and Browse scan (extract_flat_playlist) closes its YoutubeDL
+# the same way: without writing the cookies file back, which raised after a
+# successful scan when the file was read-only, and only once the lazy playlist
+# has been read, since reading it afterwards opened a pool nothing closed.
+
+
+def _flat_playlist_extract_info(self, url, download=False):
+    self.cookiejar  # load the jar, as a real extraction does
+
+    def lazy_entries():
+        self._request_director  # fetching a further page opens the pool
+        yield {"_type": "url", "id": "v1", "title": "One", "duration": 1,
+               "url": "https://example.com/v1", "webpage_url": "https://example.com/v1"}
+
+    return {"_type": "playlist", "id": "PL1", "entries": lazy_entries()}
+
+
+def test_flat_playlist_scan_with_a_read_only_cookies_file(dq_env):
+    cookiefile = os.path.join(dq_env.STATE_DIR, "cookies.txt")
+    original = (
+        "# Netscape HTTP Cookie File\n"
+        ".example.com\tTRUE\t/\tTRUE\t2147483647\tSID\tsecret\n"
+    )
+    with open(cookiefile, "w") as f:
+        f.write(original)
+    os.chmod(cookiefile, 0o444)  # a :ro mount; root ignores this, the content check does not
+    dq_env.YTDL_OPTIONS = {"cookiefile": cookiefile}
+
+    patcher, closed = _spy_on_close()
+    try:
+        with patcher, patch.object(yt_dlp.YoutubeDL, "extract_info", _flat_playlist_extract_info):
+            info, entries = subscriptions.extract_flat_playlist(
+                dq_env, "https://example.com/playlist?list=PL1", 5)
+    finally:
+        os.chmod(cookiefile, 0o644)
+
+    assert [e["id"] for e in entries] == ["v1"]
+    assert len(closed) == 1
+    with open(cookiefile) as f:
+        assert f.read() == original
+    assert dq_env.YTDL_OPTIONS == {"cookiefile": cookiefile}
+
+
+def test_flat_playlist_scan_reads_the_lazy_playlist_before_closing(dq_env):
+    patcher, closed = _spy_on_close()
+    with patcher, patch.object(yt_dlp.YoutubeDL, "extract_info", _flat_playlist_extract_info):
+        info, entries = subscriptions.extract_flat_playlist(
+            dq_env, "https://example.com/playlist?list=PL1", 5)
+
+    assert [e["id"] for e in entries] == ["v1"]
+    assert len(closed) == 1
+    assert "_request_director" not in closed[0].__dict__

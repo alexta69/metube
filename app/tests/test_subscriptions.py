@@ -1440,13 +1440,10 @@ class ExtractFlatPlaylistTests(unittest.TestCase):
 
         class FakeYDL:
             def __init__(self, params=None):
+                self.params = dict(params or {})
+
+            def close(self):
                 pass
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
 
             def extract_info(self, url, download=False):
                 test._assert_guarded()
@@ -1496,11 +1493,8 @@ class ExtractFlatPlaylistTests(unittest.TestCase):
             def __init__(self, params):
                 self.params = params
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, exc_type, exc, tb):
-                return False
+            def close(self):
+                pass
 
             def extract_info(self, url, download=False):
                 return next(responses)
@@ -1518,12 +1512,10 @@ class ExtractFlatPlaylistTests(unittest.TestCase):
         class _FakeYDL:
             def __init__(self, params):
                 captured.update(params)
+                self.params = dict(params)
 
-            def __enter__(self):
-                return self
-
-            def __exit__(self, exc_type, exc, tb):
-                return False
+            def close(self):
+                pass
 
             def extract_info(self, url, download=False):
                 return {"_type": "video"}
@@ -1539,12 +1531,10 @@ def _make_scan_capturing_fake_ydl(captured_params: list, entries: list[dict]):
     class _FakeYDL:
         def __init__(self, params):
             captured_params.append(params)
+            self.params = dict(params)
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
+        def close(self):
+            pass
 
         def extract_info(self, url, download=False):
             return {"_type": "channel", "title": "Channel", "entries": entries}

@@ -3,7 +3,6 @@ import shutil
 import yt_dlp
 import collections
 import collections.abc
-import contextlib
 import copy
 from collections import OrderedDict
 import time
@@ -29,8 +28,8 @@ from music_metadata import MusicMetadataPreProcessor
 from datetime import datetime
 from state_store import AtomicJsonStore, from_json_compatible, read_legacy_shelf, to_json_compatible
 from subscriptions import (
-    _entry_id, _pot_provider_urls, annotate_feed_entry, extraction_guard, is_channel_extraction,
-    unexpected_ytdl_error,
+    _entry_id, _pot_provider_urls, annotate_feed_entry, closing_ydl, extraction_guard,
+    is_channel_extraction, unexpected_ytdl_error,
 )
 from url_guard import validate_url, install_socket_guard, download_proxies
 from urllib.parse import urlsplit
@@ -352,27 +351,6 @@ def _is_state_path(real_state_dir: str | None, real_roots, real_target: str) -> 
         os.path.dirname(real_target) == real_state_dir
         and os.path.basename(real_target) in _STATE_FILE_NAMES
     )
-
-
-@contextlib.contextmanager
-def _closing_ydl(ydl):
-    """Use *ydl*, then close it to release its HTTP connections.
-
-    A YoutubeDL keeps its connection pool open until close(). In the
-    long-lived main process, one left to the garbage collector kept its
-    sockets in CLOSE_WAIT, two per add, until the process ran out of file
-    descriptors and every request failed (#1144).
-
-    close() also writes the cookie jar back to ``cookiefile``. The main
-    process has never done that, and should not start: it would rewrite the
-    shared cookies file in place on every add, from concurrent extractions,
-    and could put a stale jar over cookies just uploaded. So it is skipped.
-    """
-    try:
-        yield ydl
-    finally:
-        ydl.params.pop('cookiefile', None)
-        ydl.close()
 
 
 class _ConfinedYoutubeDL(yt_dlp.YoutubeDL):
@@ -1810,7 +1788,7 @@ class DownloadQueue:
         # Extraction runs in the main process, outside the download subprocess's
         # socket guard, and follows redirects: guard this thread while it runs.
         with extraction_guard(self.config, user_opts), \
-                _closing_ydl(yt_dlp.YoutubeDL(params=params)) as ydl:
+                closing_ydl(yt_dlp.YoutubeDL(params=params)) as ydl:
             return ydl.extract_info(url, download=False)
 
     def __temp_dir_for(self, dldirectory):
@@ -1961,7 +1939,7 @@ class DownloadQueue:
         # this is the main process, outside the download subprocess's socket
         # guard, fetching a thumbnail URL the feed chose and saving the response
         # where /download serves it — so it gets that guard, for this thread.
-        with extraction_guard(self.config, user_opts), _closing_ydl(_ConfinedYoutubeDL(
+        with extraction_guard(self.config, user_opts), closing_ydl(_ConfinedYoutubeDL(
             params=params, allowed_roots=(dldirectory, self.config.TEMP_DIR),
             state_dir=self.config.STATE_DIR,
         )) as ydl:
