@@ -19,6 +19,22 @@ MeTube is a self-hosted web UI for [yt-dlp](https://github.com/yt-dlp/yt-dlp). P
 docker run -d -p 8081:8081 -v /path/to/downloads:/downloads ghcr.io/alexta69/metube
 ```
 
+### Writing outside the download directory
+
+`DOWNLOAD_DIR` stays the default and only a per-request `folder` can point elsewhere. With
+`ALLOW_ABSOLUTE_FOLDERS=true`, an absolute `folder` is used as-is, so a single download can land in
+another mount:
+
+```bash
+curl -X POST http://localhost:8081/add -H 'Content-Type: application/json' \
+  -d '{"url":"https://youtu.be/…","download_type":"audio","quality":"best","format":"mp3",
+       "folder":"/music/Incoming"}'
+```
+
+The web UI's folder field still offers subfolders of `DOWNLOAD_DIR` (it builds its list from that
+tree); absolute destinations are for API clients. Files written outside the download directories are
+served by `GET /file?path=<absolute path>`, which is only mounted when the same flag is on.
+
 Or with Docker Compose:
 
 ```yaml
@@ -72,6 +88,7 @@ MeTube is configured with environment variables: `-e NAME=value` on the `docker 
 | `STATE_DIR` | `/downloads/.metube` | Where MeTube keeps its queue, history, subscriptions and uploaded cookies. |
 | `CUSTOM_DIRS` | `true` | Show a **Download Folder** field under Advanced Options, to save into a subfolder of the download directory. |
 | `CREATE_CUSTOM_DIRS` | `true` | Let that field create folders that don't exist yet. |
+| `ALLOW_ABSOLUTE_FOLDERS` | `false` | Accept an **absolute** path in `folder`, writing that one download outside `DOWNLOAD_DIR` — e.g. into a second bind mount such as `/music`. Off by default, so folders stay inside the download directory unless this is enabled. The default destination is still `DOWNLOAD_DIR`. |
 | `CUSTOM_DIRS_EXCLUDE_REGEX` | `(^\|/)[.@].*$` | Folders left out of the field's suggestions; the default hides names starting with `.` or `@`. Empty hides none. |
 | `DEFAULT_FOLDER` | | Folder the field starts with, relative to the download directory. Requires `CUSTOM_DIRS`. |
 | `DOWNLOAD_DIRS_INDEXABLE` | `false` | Serve browsable listings of the download directories. |
