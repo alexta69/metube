@@ -13,6 +13,7 @@ import ssl
 import socketio
 import logging
 import json
+import mimetypes
 import pathlib
 import re
 import time
@@ -77,6 +78,7 @@ class Config:
         'CUSTOM_DIRS': 'true',
         'CREATE_CUSTOM_DIRS': 'true',
         'CUSTOM_DIRS_EXCLUDE_REGEX': r'(^|/)[.@].*$',
+        'ALLOW_ABSOLUTE_FOLDERS': 'false',
         'DEFAULT_FOLDER': '',
         'DELETE_FILE_ON_TRASHCAN': 'false',
         'STATE_DIR': '.',
@@ -113,7 +115,7 @@ class Config:
         'YTDL_NIGHTLY_UPDATE_TIME': '',
     }
 
-    _BOOLEAN = ('DOWNLOAD_DIRS_INDEXABLE', 'CUSTOM_DIRS', 'CREATE_CUSTOM_DIRS', 'HTTPS', 'ENABLE_ACCESSLOG', 'ALLOW_YTDL_OPTIONS_OVERRIDES', 'ALLOW_PRIVATE_ADDRESSES')
+    _BOOLEAN = ('DOWNLOAD_DIRS_INDEXABLE', 'CUSTOM_DIRS', 'CREATE_CUSTOM_DIRS', 'ALLOW_ABSOLUTE_FOLDERS', 'HTTPS', 'ENABLE_ACCESSLOG', 'ALLOW_YTDL_OPTIONS_OVERRIDES', 'ALLOW_PRIVATE_ADDRESSES')
 
     def __init__(self):
         for k, v in self._DEFAULTS.items():
@@ -1536,6 +1538,31 @@ if config.URL_PREFIX != '/':
     @routes.get(config.URL_PREFIX[:-1])
     async def index_redirect_dir(request):
         return web.HTTPFound(config.URL_PREFIX)
+
+@routes.get(config.URL_PREFIX + 'file')
+async def absolute_file(request):
+    """Serve a finished file that lives outside the download directories.
+
+    Only reachable with ALLOW_ABSOLUTE_FOLDERS. The path comes from the caller, so
+    it is resolved, refused when it touches MeTube's state directory, and must be
+    an existing regular file before anything is opened. Clients join it as
+    ``<folder>/<filename>``, matching the two fields in the download info.
+    """
+    if not config.ALLOW_ABSOLUTE_FOLDERS:
+        raise web.HTTPNotFound()
+    raw = (request.query.get('path') or '').strip()
+    if not raw:
+        raise web.HTTPBadRequest(reason="missing 'path'")
+    target = os.path.realpath(raw)
+    if _is_within_state_dir(target) or not os.path.isfile(target):
+        raise web.HTTPNotFound()
+
+    ctype = mimetypes.guess_type(target)[0] or 'application/octet-stream'
+    headers = {'Content-Type': ctype, 'X-Content-Type-Options': 'nosniff'}
+    if _sandbox_download(ctype):
+        headers['Content-Security-Policy'] = 'sandbox'
+    return web.FileResponse(target, headers=headers)
+
 
 routes.static(config.URL_PREFIX + 'download/', config.DOWNLOAD_DIR, show_index=config.DOWNLOAD_DIRS_INDEXABLE)
 routes.static(config.URL_PREFIX + 'audio_download/', config.AUDIO_DOWNLOAD_DIR, show_index=config.DOWNLOAD_DIRS_INDEXABLE)

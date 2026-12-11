@@ -1833,10 +1833,18 @@ class DownloadQueue:
         if folder:
             if not self.config.CUSTOM_DIRS:
                 return None, {'status': 'error', 'msg': 'A folder for the download was specified but CUSTOM_DIRS is not true in the configuration.'}
-            dldirectory = os.path.realpath(os.path.join(base_directory, folder))
             real_base_directory = os.path.realpath(base_directory)
-            if not _is_within_directory(real_base_directory, dldirectory):
-                return None, {'status': 'error', 'msg': f'Folder "{folder}" must resolve inside the base download directory "{real_base_directory}"'}
+            if os.path.isabs(folder):
+                # Opt-in: an absolute destination lets one download land in any
+                # directory the container can write to (a separate /music mount,
+                # for instance) while the default stays DOWNLOAD_DIR.
+                if not self.config.ALLOW_ABSOLUTE_FOLDERS:
+                    return None, {'status': 'error', 'msg': 'An absolute folder was specified but ALLOW_ABSOLUTE_FOLDERS is not true in the configuration.'}
+                dldirectory = os.path.realpath(folder)
+            else:
+                dldirectory = os.path.realpath(os.path.join(base_directory, folder))
+                if not _is_within_directory(real_base_directory, dldirectory):
+                    return None, {'status': 'error', 'msg': f'Folder "{folder}" must resolve inside the base download directory "{real_base_directory}"'}
             if _is_state_path(os.path.realpath(self.config.STATE_DIR), (real_base_directory,), dldirectory):
                 return None, {'status': 'error', 'msg': f'Folder "{folder}" is inside MeTube\'s state directory and cannot be used for downloads'}
             if not os.path.isdir(dldirectory):
