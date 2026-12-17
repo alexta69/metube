@@ -526,6 +526,9 @@ def _convert_srt_to_txt_file(subtitle_path: str):
             timing_index = next((i for i, line in enumerate(lines) if "-->" in line), None)
             if timing_index is not None:
                 lines = lines[timing_index + 1:]
+            elif re.fullmatch(r"\d+", lines[0]):
+                # A cue number cut off from its timing line by a blank line.
+                lines = lines[1:]
 
             text_lines = []
             for line in lines:

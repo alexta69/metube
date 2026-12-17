@@ -1218,6 +1218,23 @@ Second line
             content = Path(_convert_srt_to_txt_file(str(path))).read_text(encoding="utf-8")
             self.assertEqual(content, "Hello world\nSecond line\n")
 
+    def test_cue_number_separated_from_its_timing_is_stripped(self):
+        srt = """1
+
+00:00:01,000 --> 00:00:02,000
+Hello world
+
+2
+
+00:00:03,000 --> 00:00:04,000
+Second line
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sub.srt"
+            path.write_text(srt, encoding="utf-8")
+            content = Path(_convert_srt_to_txt_file(str(path))).read_text(encoding="utf-8")
+            self.assertEqual(content, "Hello world\nSecond line\n")
+
     def test_vtt_standalone_header_block_is_stripped(self):
         # Some VTT files put a blank line after WEBVTT, so Kind:/Language: form
         # their own block. That header block (before the first timed cue) must
