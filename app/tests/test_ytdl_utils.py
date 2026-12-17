@@ -1585,3 +1585,114 @@ class UserDictOptionMergeTests(unittest.TestCase):
         params = _capture_ytdl_params(download)
         self.assertEqual(len(params['progress_hooks']), 1)
         self.assertEqual(len(params['postprocessor_hooks']), 1)
+
+
+def _make_duration_info(entry=None, **kwargs) -> DownloadInfo:
+    fields = dict(
+        id="id1",
+        title="t",
+        url="http://example.com/v",
+        quality="best",
+        download_type="video",
+        codec="auto",
+        format="any",
+        folder="",
+        custom_name_prefix="",
+        error=None,
+        entry=entry,
+        playlist_item_limit=0,
+        split_by_chapters=False,
+        chapter_template="",
+    )
+    fields.update(kwargs)
+    return DownloadInfo(**fields)
+
+
+class DownloadDurationTests(unittest.TestCase):
+    """How long the downloaded file runs, shown in the Completed list (#1142)."""
+
+    def test_duration_comes_from_the_extracted_entry(self):
+        info = _make_duration_info(entry={"id": "v", "duration": 212})
+        self.assertEqual(info.duration, 212.0)
+        self.assertEqual(info.to_public_dict()["duration"], 212.0)
+
+    def test_audio_downloads_have_a_duration(self):
+        info = _make_duration_info(entry={"duration": 61.5}, download_type="audio", format="mp3")
+        self.assertEqual(info.duration, 61.5)
+
+    def test_missing_or_unusable_duration_is_none(self):
+        for entry in (None, {}, {"duration": None}, {"duration": "1:02"},
+                      {"duration": True}, {"duration": -3}, {"duration": float("nan")},
+                      {"duration": float("inf")}):
+            with self.subTest(entry=entry):
+                self.assertIsNone(_make_duration_info(entry=entry).duration)
+
+    def test_thumbnail_and_captions_have_no_duration(self):
+        for download_type, fmt in (("thumbnail", "jpg"), ("captions", "srt")):
+            with self.subTest(download_type=download_type):
+                info = _make_duration_info(
+                    entry={"duration": 300}, download_type=download_type, format=fmt)
+                self.assertIsNone(info.duration)
+
+    def test_clip_duration_is_the_section_length(self):
+        info = _make_duration_info(entry={"duration": 600}, clip_start=30.0, clip_end=90.0)
+        self.assertEqual(info.duration, 60.0)
+
+    def test_open_ended_clip_runs_to_the_end_of_the_media(self):
+        info = _make_duration_info(entry={"duration": 600}, clip_start=550.0)
+        self.assertEqual(info.duration, 50.0)
+
+    def test_clip_end_past_the_media_is_capped(self):
+        info = _make_duration_info(entry={"duration": 100}, clip_start=0.0, clip_end=500.0)
+        self.assertEqual(info.duration, 100.0)
+
+    def test_clip_without_known_media_duration(self):
+        self.assertEqual(
+            _make_duration_info(entry={}, clip_start=10.0, clip_end=25.0).duration, 15.0)
+        self.assertIsNone(_make_duration_info(entry={}, clip_start=10.0).duration)
+
+    def test_unusable_later_report_keeps_the_known_duration(self):
+        info = _make_duration_info(entry={"duration": 42})
+        info.set_duration(None)
+        self.assertEqual(info.duration, 42.0)
+
+    def test_duration_is_persisted_and_restored(self):
+        info = _make_duration_info(entry={"duration": 42})
+        restored = ytdl._download_info_from_record(
+            ytdl._download_info_to_record(info, include_entry=True))
+        self.assertEqual(restored.duration, 42.0)
+
+    def test_records_from_before_the_field_load_without_a_duration(self):
+        record = ytdl._download_info_to_record(_make_duration_info(), include_entry=False)
+        record.pop("duration", None)
+        self.assertIsNone(ytdl._download_info_from_record(record).duration)
+
+    def test_move_files_reports_the_duration_from_the_info_dict(self):
+        dl = _make_test_download()
+        forwarded = []
+        dl.status_queue = types.SimpleNamespace(put=forwarded.append)
+        dl._make_postprocessor_hook()({
+            "postprocessor": "MoveFiles",
+            "status": "finished",
+            "info_dict": {"filepath": "/tmp/video.mp4", "duration": 125},
+        })
+        self.assertEqual(
+            forwarded, [{"status": "finished", "filename": "/tmp/video.mp4", "duration": 125}])
+
+    def test_finished_status_fills_a_duration_flat_extraction_lacked(self):
+        # Playlist and channel entries come from a flat extraction that often
+        # has no duration; the info_dict yt-dlp downloaded from has it.
+        dl = _make_test_download()
+        self.assertIsNone(dl.info.duration)
+        dl.status_queue = types.SimpleNamespace(get=iter([
+            {"status": "finished", "filename": "/tmp/v.mp4", "duration": 125},
+            None,
+        ]).__next__)
+        dl.notifier = AsyncMock()
+
+        async def run():
+            dl.loop = asyncio.get_running_loop()
+            await dl.update_status()
+
+        asyncio.run(run())
+        self.assertEqual(dl.info.duration, 125.0)

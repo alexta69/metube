@@ -11,6 +11,7 @@ import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import logging
+import math
 import re
 import signal
 import sys
@@ -591,8 +592,38 @@ _DOWNLOAD_INFO_DEFAULTS: dict[str, Any] = {
     "speed": None,
     "eta": None,
     "size": None,
+    "duration": None,
     "error": None,
 }
+
+
+# Download types whose result is a media file with a running time. A thumbnail
+# or caption file has none, even though the video it came from does.
+_TIMED_DOWNLOAD_TYPES = ("video", "audio")
+
+
+def _media_duration(value: Any) -> Optional[float]:
+    """yt-dlp's ``duration`` in seconds, or None when it is missing or not a
+    usable number (bools, strings, NaN, infinity, negatives)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return float(value)
+
+
+def _clipped_duration(duration: Optional[float], clip_start, clip_end) -> Optional[float]:
+    """The running time of the file a download produces: the whole media, or
+    only the section clip_start/clip_end cut out of it."""
+    if clip_start is None and clip_end is None:
+        return duration
+    start = max(float(clip_start or 0.0), 0.0)
+    end = float(clip_end) if clip_end is not None else None
+    if duration is not None:
+        end = duration if end is None else min(end, duration)
+    if end is None or end < start:
+        return None
+    return end - start
 
 
 class DownloadInfo:
@@ -661,6 +692,24 @@ class DownloadInfo:
         self.live_status = live_status
         self.live_release_timestamp = live_release_timestamp
         self.subtitle_files = []
+        self.duration = None
+        self.set_duration(entry.get("duration") if isinstance(entry, dict) else None)
+
+    def set_duration(self, source_duration) -> None:
+        """Record how long the downloaded file runs, given the source media's
+        ``duration`` as yt-dlp reports it. A missing or unusable value keeps
+        the one already known, so a later report without a duration does not
+        blank what extraction found."""
+        if getattr(self, "download_type", None) not in _TIMED_DOWNLOAD_TYPES:
+            self.duration = None
+            return
+        duration = _clipped_duration(
+            _media_duration(source_duration),
+            getattr(self, "clip_start", None),
+            getattr(self, "clip_end", None),
+        )
+        if duration is not None:
+            self.duration = duration
 
     # Fields that are useful server-side but must not be broadcast to browser
     # clients: ``entry`` is the full yt-dlp info-dict (potentially large and
@@ -761,6 +810,7 @@ _PERSISTED_DOWNLOAD_FIELDS = (
     "msg",
     "filename",
     "size",
+    "duration",
     "chapter_files",
 )
 
@@ -933,7 +983,10 @@ class Download:
                     filename = os.path.join(finaldir, os.path.basename(filepath))
                 else:
                     filename = filepath
-                self.status_queue.put({'status': 'finished', 'filename': filename})
+                finished = {'status': 'finished', 'filename': filename}
+                if d['info_dict'].get('duration') is not None:
+                    finished['duration'] = d['info_dict']['duration']
+                self.status_queue.put(finished)
                 # For captions-only downloads, yt-dlp may still report a media-like
                 # filepath in MoveFiles. Capture subtitle outputs explicitly so the
                 # UI can link to real caption files.
@@ -1222,6 +1275,10 @@ class Download:
                 log.info(f"Download {self.info.title} is canceled; stopping status updates.")
                 return
             self.tmpfilename = status.get('tmpfilename')
+            if 'duration' in status:
+                # Entries from a flat playlist or channel extraction often carry
+                # no duration; the full info_dict yt-dlp downloaded from does.
+                self.info.set_duration(status['duration'])
             if 'filename' in status:
                 fileName = status.get('filename')
                 rel_name = os.path.relpath(fileName, self.download_dir)

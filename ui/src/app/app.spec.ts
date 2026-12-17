@@ -692,6 +692,27 @@ describe('App', () => {
     expect(clearSelected().disabled).toBe(false);
   });
 
+  it('shows the duration of completed downloads (#1142)', async () => {
+    downloads.done.set('d1', { url: 'd1', title: 'Long', status: 'finished', duration: 3725 } as Download);
+    downloads.done.set('d2', { url: 'd2', title: 'Unknown', status: 'finished', duration: null } as Download);
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    await new Promise((resolve) => setTimeout(resolve));
+    const root = fixture.nativeElement as HTMLElement;
+    const headers = Array.from(root.querySelectorAll('app-completed-section thead th'))
+      .map((th) => th.textContent?.trim());
+    const column = headers.indexOf('Duration');
+    expect(column).toBeGreaterThan(-1);
+
+    const cellFor = (title: string) => {
+      const row = Array.from(root.querySelectorAll('app-completed-section tbody tr'))
+        .find((tr) => tr.textContent?.includes(title))!;
+      return row.querySelectorAll('td')[column].textContent?.trim();
+    };
+    expect(cellFor('Long')).toBe('1:02:05');
+    expect(cellFor('Unknown')).toBe('');
+  });
+
   it('shows the queued format in the Downloading table', () => {
     downloads.queue.set('https://example.com/v', {
       id: 'v1',
