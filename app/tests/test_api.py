@@ -1312,3 +1312,33 @@ async def test_browse_refuses_negative_item_limit(mock_dqueue):
 ])
 def test_downloads_that_can_run_scripts_are_sandboxed(content_type, sandboxed):
     assert main._sandbox_download(content_type) is sandboxed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, first, revalidated", [
+    ("clip.mp4", None, ""),
+    ("song.mp3", None, ""),
+    ("cover.jpg", None, ""),
+    ("drawing.svg", "sandbox", "sandbox"),
+    ("feed.xml", "sandbox", "sandbox"),
+    ("clip.mp4.gz", "sandbox", "sandbox"),
+    ("no_extension", "sandbox", "sandbox"),
+])
+async def test_revalidated_download_keeps_its_policy(tmp_path, name, first, revalidated):
+    """Issue #1150: a browser merges a 304's headers into its cached copy, so a
+    'sandbox' policy on a video's 304 stopped it from playing a second time."""
+    (tmp_path / name).write_bytes(b"content")
+    app = web.Application()
+    app.router.add_static(main.config.URL_PREFIX + "download/", tmp_path)
+    app.on_response_prepare.append(main.download_headers)
+
+    async with TestClient(TestServer(app)) as client:
+        url = f"{main.config.URL_PREFIX}download/{name}"
+        full = await client.get(url)
+        assert full.status == 200
+        assert full.headers.get("Content-Security-Policy") == first
+
+        cached = await client.get(url, headers={"If-None-Match": full.headers["ETag"]})
+        assert cached.status == 304
+        assert cached.headers.get("Content-Security-Policy") == revalidated
+        assert cached.headers["X-Content-Type-Options"] == "nosniff"

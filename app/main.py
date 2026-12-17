@@ -13,6 +13,7 @@ import ssl
 import socketio
 import logging
 import json
+import mimetypes
 import pathlib
 import re
 import time
@@ -1614,8 +1615,19 @@ async def download_headers(request, response):
     if not request.path.startswith((config.URL_PREFIX + 'download/', config.URL_PREFIX + 'audio_download/')):
         return
     response.headers['X-Content-Type-Options'] = 'nosniff'
-    if _sandbox_download(response.content_type):
-        response.headers['Content-Security-Policy'] = 'sandbox'
+    if response.status != 304:
+        if _sandbox_download(response.content_type):
+            response.headers['Content-Security-Policy'] = 'sandbox'
+        return
+    # A 304 is prepared without a Content-Type, so the type has to come from
+    # the file name, as it did for the full response. A browser merges these
+    # headers into its cached copy: sandboxing a video here would stop it from
+    # playing again. The policy is sent empty rather than left out, since only
+    # that clears a 'sandbox' an earlier release put in the cached copy.
+    content_type, encoding = mimetypes.guess_file_type(request.path)
+    if encoding or not content_type:
+        content_type = 'application/octet-stream'
+    response.headers['Content-Security-Policy'] = 'sandbox' if _sandbox_download(content_type) else ''
 
 app.on_response_prepare.append(download_headers)
 
