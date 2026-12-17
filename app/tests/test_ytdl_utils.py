@@ -22,6 +22,8 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from yt_dlp.postprocessor.common import PostProcessor
+
 import ytdl
 from state_store import to_json_compatible
 from ytdl import (
@@ -467,6 +469,76 @@ class SanitizeEntryTests(unittest.TestCase):
         od = OrderedDict([("z", 1), ("a", 2)])
         out = _sanitize_entry(od)
         self.assertEqual(out, {"z": 1, "a": 2})
+
+
+class _FakeExtractAudio(PostProcessor):
+    """Leaves what audio extraction does: a new file, and a source and an
+    embedded thumbnail for yt-dlp to delete."""
+
+    def run(self, info):
+        source = info["filepath"]
+        audio = os.path.splitext(source)[0] + ".mp3"
+        thumbnail = os.path.splitext(source)[0] + ".jpg"
+        for path in (audio, thumbnail):
+            Path(path).write_text("extracted", encoding="utf-8")
+        info["filepath"], info["ext"] = audio, "mp3"
+        return [source, thumbnail], info
+
+
+class ReusedSourceFileTests(unittest.TestCase):
+    """yt-dlp uses a finished file with the right name as its own source, and
+    deletes it after converting it: an audio download deleted the video that an
+    earlier download had saved. Runs yt-dlp's real process_info, with only the
+    transfer and ffmpeg replaced."""
+
+    def _extract_audio(self, home, temp):
+        ydl = ytdl._ConfinedYoutubeDL(
+            {
+                "quiet": True,
+                "format": "best",
+                "outtmpl": {"default": "%(title)s.%(ext)s"},
+                "paths": {"home": str(home), "temp": str(temp)},
+            },
+            allowed_roots=(str(home), str(temp)),
+        )
+        ydl.add_post_processor(_FakeExtractAudio(), when="post_process")
+
+        def transfer(filename, info, *args, **kwargs):
+            if os.path.exists(filename):
+                return True, False
+            Path(filename).write_text("downloaded", encoding="utf-8")
+            return True, True
+
+        with ydl, patch.object(ydl, "dl", side_effect=transfer):
+            ydl.process_ie_result({
+                "id": "v1", "title": "clip", "ext": "mp4", "extractor": "test",
+                "extractor_key": "Test", "url": "https://example.com/clip.mp4",
+            }, download=True)
+
+    def _files(self, directory):
+        return sorted(p.name for p in Path(directory).iterdir())
+
+    def test_video_saved_by_an_earlier_download_survives(self):
+        for separate_temp in (False, True):
+            with self.subTest(separate_temp=separate_temp), \
+                    tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as other:
+                video = Path(home) / "clip.mp4"
+                video.write_text("the user's video", encoding="utf-8")
+                self._extract_audio(home, other if separate_temp else home)
+                self.assertEqual(self._files(home), ["clip.mp3", "clip.mp4"])
+                self.assertEqual(video.read_text(encoding="utf-8"), "the user's video")
+
+    def test_source_this_download_fetched_is_deleted(self):
+        with tempfile.TemporaryDirectory() as home:
+            self._extract_audio(home, home)
+            self.assertEqual(self._files(home), ["clip.mp3"])
+
+    def test_leftover_in_a_separate_temp_dir_is_deleted(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "clip.mp4").write_text("interrupted run", encoding="utf-8")
+            self._extract_audio(home, temp)
+            self.assertEqual(self._files(home), ["clip.mp3"])
+            self.assertEqual(self._files(temp), [])
 
 
 def _make_test_download() -> Download:

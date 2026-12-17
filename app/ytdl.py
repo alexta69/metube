@@ -378,6 +378,7 @@ class _ConfinedYoutubeDL(yt_dlp.YoutubeDL):
     def __init__(self, params=None, *, allowed_roots=(), state_dir=None, **kwargs):
         self._allowed_roots = [os.path.realpath(r) for r in allowed_roots if r]
         self._state_dir = os.path.realpath(state_dir) if state_dir else None
+        self._reused_file = None
         super().__init__(params=params, **kwargs)
 
     def prepare_filename(self, *args, **kwargs):
@@ -399,6 +400,20 @@ class _ConfinedYoutubeDL(yt_dlp.YoutubeDL):
                     f"Refusing to write into MeTube's state directory: {filename}"
                 )
         return filename
+
+    # yt-dlp takes a finished file with the name it is about to download as its
+    # own source, and deletes that source once it has converted it. Downloading
+    # a video's audio could so delete the video, saved earlier by a download of
+    # its own. Such a file is kept. One in a separate TEMP_DIR is a leftover of
+    # this download, and still goes.
+    def post_process(self, filename, info, files_to_move=None):
+        in_place = os.path.dirname(os.path.abspath(filename)) == info.get('__finaldir')
+        self._reused_file = filename if in_place and not info.get('__real_download') else None
+        return super().post_process(filename, info, files_to_move)
+
+    def _delete_downloaded_files(self, *files_to_delete, **kwargs):
+        super()._delete_downloaded_files(
+            *(f for f in files_to_delete if f != self._reused_file), **kwargs)
 
 
 # Regex matching yt-dlp output-template field references, e.g. ``%(title)s``
