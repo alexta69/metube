@@ -1312,3 +1312,71 @@ async def test_browse_refuses_negative_item_limit(mock_dqueue):
 ])
 def test_downloads_that_can_run_scripts_are_sandboxed(content_type, sandboxed):
     assert main._sandbox_download(content_type) is sandboxed
+
+
+def _download_cache_app(tmp_path):
+    dl_dir = tmp_path / "download"
+    audio_dir = tmp_path / "audio_download"
+    ui_dir = tmp_path / "ui"
+    dl_dir.mkdir()
+    audio_dir.mkdir()
+    ui_dir.mkdir()
+    (dl_dir / "video.mp4").write_bytes(b"0123456789")
+    (audio_dir / "song.mp3").write_bytes(b"abcdefghij")
+    (ui_dir / "app.js").write_text("console.log('ok');", encoding="utf-8")
+
+    app = web.Application(middlewares=[main.download_no_304])
+    app.router.add_static(main.config.URL_PREFIX + "download/", dl_dir)
+    app.router.add_static(main.config.URL_PREFIX + "audio_download/", audio_dir)
+    app.router.add_static(main.config.URL_PREFIX, ui_dir)
+    app.on_response_prepare.append(main.download_headers)
+    return app
+
+
+@pytest.mark.asyncio
+async def test_download_disables_caching_and_skips_304_on_replay(tmp_path):
+    """Issue #1150: replaying a completed video in Chrome stalls on 304."""
+    assert main.download_no_304 in main.app.middlewares
+
+    async with TestClient(TestServer(_download_cache_app(tmp_path))) as client:
+        first = await client.get("/download/video.mp4")
+        assert first.status == 200
+        assert await first.read() == b"0123456789"
+        assert first.headers["Cache-Control"] == "no-store"
+        etag = first.headers["ETag"]
+        last_modified = first.headers["Last-Modified"]
+
+        # Revalidation headers from a browser with a stale cache entry must
+        # still return 200 (not 304) so Chrome's media pipeline never stalls.
+        by_etag = await client.get("/download/video.mp4", headers={"If-None-Match": etag})
+        assert by_etag.status == 200
+        assert await by_etag.read() == b"0123456789"
+        assert by_etag.headers["Cache-Control"] == "no-store"
+
+        by_mtime = await client.get("/download/video.mp4", headers={"If-Modified-Since": last_modified})
+        assert by_mtime.status == 200
+        assert await by_mtime.read() == b"0123456789"
+        assert by_mtime.headers["Cache-Control"] == "no-store"
+
+        # Audio downloads receive the same protection.
+        audio = await client.get("/audio_download/song.mp3", headers={"If-None-Match": "*"})
+        assert audio.status == 200
+        assert await audio.read() == b"abcdefghij"
+        assert audio.headers["Cache-Control"] == "no-store"
+
+        # Byte-range requests (and conditional + range combined) still seek via 206.
+        ranged = await client.get(
+            "/download/video.mp4",
+            headers={"Range": "bytes=2-5", "If-None-Match": etag, "If-Range": last_modified},
+        )
+        assert ranged.status == 206
+        assert await ranged.read() == b"2345"
+        assert ranged.headers["Content-Range"] == "bytes 2-5/10"
+        assert ranged.headers["Cache-Control"] == "no-store"
+
+        # Frontend static assets stay unaffected (no Cache-Control: no-store, 304 still works).
+        ui_first = await client.get("/app.js")
+        assert ui_first.status == 200
+        assert "Cache-Control" not in ui_first.headers
+        ui_cached = await client.get("/app.js", headers={"If-None-Match": ui_first.headers["ETag"]})
+        assert ui_cached.status == 304

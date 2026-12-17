@@ -424,6 +424,13 @@ def _sandbox_download(content_type: str) -> bool:
     return not (content_type.startswith('image/') and content_type != 'image/svg+xml')
 
 
+def _is_download_path(path: str) -> bool:
+    return path.startswith((
+        config.URL_PREFIX + 'download/',
+        config.URL_PREFIX + 'audio_download/',
+    ))
+
+
 @web.middleware
 async def state_dir_guard(request, handler):
     for prefix, base in (
@@ -440,6 +447,32 @@ async def state_dir_guard(request, handler):
                 raise web.HTTPNotFound()
             break
     return await handler(request)
+
+
+@web.middleware
+async def download_no_304(request, handler):
+    response = await handler(request)
+    if (
+        isinstance(response, web.FileResponse)
+        and _is_download_path(request.path)
+        and ('If-None-Match' in request.headers or 'If-Modified-Since' in request.headers)
+    ):
+        # Chrome's media pipeline can stall indefinitely when a replayed video
+        # receives 304 Not Modified against a partially cached byte-range entry.
+        # aiohttp evaluates conditional headers inside FileResponse.prepare()
+        # using the original request after middlewares return, so strip those
+        # validators before prepare() runs while leaving Range and If-Range
+        # intact for seeking.
+        orig_prepare = response.prepare
+
+        async def _prepare_without_conditional(req):
+            headers = req.headers.copy()
+            headers.popall('If-None-Match', None)
+            headers.popall('If-Modified-Since', None)
+            return await orig_prepare(req.clone(headers=headers))
+
+        response.prepare = _prepare_without_conditional
+    return response
 
 
 def _origin_is_trusted(origin, sec_fetch_site, hosts) -> bool:
@@ -545,7 +578,7 @@ def _socketio_origin_allowed(origin, environ):
     return False
 
 
-app = web.Application(middlewares=[cross_origin_guard, state_dir_guard])
+app = web.Application(middlewares=[cross_origin_guard, state_dir_guard, download_no_304])
 _cors_origins = [o.strip() for o in config.CORS_ALLOWED_ORIGINS.split(',') if o.strip()] if config.CORS_ALLOWED_ORIGINS else []
 if '*' in _cors_origins and len(_cors_origins) > 1:
     log.warning(
@@ -1611,9 +1644,10 @@ app.on_response_prepare.append(on_prepare)
 async def download_headers(request, response):
     # A response hook, not middleware: a FileResponse picks its Content-Type
     # only as it is prepared.
-    if not request.path.startswith((config.URL_PREFIX + 'download/', config.URL_PREFIX + 'audio_download/')):
+    if not _is_download_path(request.path):
         return
     response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Cache-Control'] = 'no-store'
     if _sandbox_download(response.content_type):
         response.headers['Content-Security-Policy'] = 'sandbox'
 
