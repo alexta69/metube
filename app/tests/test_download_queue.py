@@ -1857,6 +1857,20 @@ async def test_add_upcoming_stream_scheduled_without_starting(dq_env):
 
 
 @pytest.mark.asyncio
+async def test_add_upcoming_stream_without_start_time_is_scheduled(dq_env):
+    # yt-dlp reports the key with None when the start time isn't known.
+    url = "https://example.com/live-upcoming"
+    entry = {**_upcoming_entry(url), "release_timestamp": None}
+
+    dq = DownloadQueue(dq_env, AsyncMock())
+    result = await dq.add_entry(entry, DownloadOptions())
+
+    assert result["status"] == "ok"
+    assert dq.queue.get(url).info.status == "scheduled"
+    assert url in dq._scheduled_probe_at
+
+
+@pytest.mark.asyncio
 async def test_probe_scheduled_starts_when_live(dq_env):
     notifier = AsyncMock()
     url = "https://example.com/live-upcoming"
