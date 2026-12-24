@@ -447,12 +447,18 @@ def validate_url(url: str, allow_private: bool = False, proxies: dict | None = N
         # Not an absolute URL: bare video IDs, ytsearch: prefixes, etc.
         return None
 
-    parts = urlsplit(candidate)
+    try:
+        parts = urlsplit(candidate)
+        hostname = parts.hostname
+    except ValueError:
+        # An unclosed or non-address [...] host, or a host that does not
+        # survive normalisation. Raised from here it was an unhandled error
+        # in the request that submitted the URL.
+        return 'Invalid URL'
     scheme = parts.scheme.lower()
     if scheme not in _ALLOWED_SCHEMES:
         return f'URL scheme "{parts.scheme}" is not allowed (only http and https)'
 
-    hostname = parts.hostname
     if not hostname:
         return 'URL is missing a host'
 

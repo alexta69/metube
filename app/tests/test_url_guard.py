@@ -51,6 +51,16 @@ class SchemeTests(unittest.TestCase):
         self.assertIsNotNone(validate_url("data://text/plain;base64,AAAA"))
 
 
+class MalformedUrlTests(unittest.TestCase):
+    def test_url_that_does_not_parse_is_refused_not_raised(self):
+        # urlsplit raises for these. Raised out of validate_url, that was an
+        # unhandled error in /add and /subscribe (a 500) instead of a refusal.
+        for url in ("http://[::1", "http://[zz]/", "https://\u2100.example.com/"):
+            for allow_private in (False, True):
+                with self.subTest(url=url, allow_private=allow_private):
+                    self.assertEqual(validate_url(url, allow_private=allow_private), "Invalid URL")
+
+
 class HostnameBlocklistTests(unittest.TestCase):
     def test_localhost_blocked_without_lookup(self):
         with mock.patch("url_guard.socket.getaddrinfo") as gai:
