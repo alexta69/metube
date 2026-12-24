@@ -67,17 +67,23 @@ RUN case "$TARGETARCH" in \
       | tar -xJ -C /usr/local/bin --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' && \
     ffmpeg -version | head -n 1
 
-RUN BGUTIL_TAG="$(curl -Ls -o /dev/null -w '%{url_effective}' https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest | sed 's#.*/tag/##')" && \
+# curl -f throughout: without it a 404 page is saved as the program or the
+# plugin and the build goes on.
+RUN BGUTIL_TAG="$(curl -fLsS -o /dev/null -w '%{url_effective}' https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/latest | sed 's#.*/tag/##')" && \
+    case "$BGUTIL_TAG" in \
+      ""|*/*) echo "Could not find the latest bgutil-pot release" >&2; exit 1 ;; \
+    esac && \
     case "$TARGETARCH" in \
       amd64) BGUTIL_ARCH="x86_64" ;; \
       arm64) BGUTIL_ARCH="aarch64" ;; \
       *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
     esac && \
-    curl -L -o /usr/local/bin/bgutil-pot \
+    curl -fL -o /usr/local/bin/bgutil-pot \
       "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/${BGUTIL_TAG}/bgutil-pot-linux-${BGUTIL_ARCH}" && \
     chmod +x /usr/local/bin/bgutil-pot && \
+    bgutil-pot --version && \
     PLUGIN_DIR="$(python3 -c 'import site; print(site.getsitepackages()[0])')" && \
-    curl -L -o /tmp/bgutil-ytdlp-pot-provider-rs.zip \
+    curl -fL -o /tmp/bgutil-ytdlp-pot-provider-rs.zip \
       "https://github.com/jim60105/bgutil-ytdlp-pot-provider-rs/releases/download/${BGUTIL_TAG}/bgutil-ytdlp-pot-provider-rs.zip" && \
     unzip -q /tmp/bgutil-ytdlp-pot-provider-rs.zip -d "${PLUGIN_DIR}" && \
     rm /tmp/bgutil-ytdlp-pot-provider-rs.zip
