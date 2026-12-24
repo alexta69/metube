@@ -2928,6 +2928,48 @@ async def test_cancel_outside_any_add_does_not_block_a_later_add(dq_env):
     assert dq.pending.exists(url)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auto_start", [True, False])
+@pytest.mark.parametrize("live_status", ["is_live", "is_upcoming"])
+async def test_canceled_stream_is_not_queued_again_by_a_subscription(dq_env, live_status, auto_start):
+    # A subscription offers a stream again at every check while it is live, also
+    # one that was still scheduled when the user canceled it.
+    dq = DownloadQueue(dq_env, AsyncMock())
+    url = "https://example.com/watch?v=live"
+    typed = "https://example.com/live"
+    other = "https://example.com/watch?v=other"
+    options = DownloadOptions(auto_start=auto_start)
+
+    def stream(status, video_url=url):
+        return {"_type": "video", "id": video_url[-5:], "title": "T", "url": video_url,
+                "webpage_url": video_url, "live_status": status}
+
+    def is_queued(video_url):
+        return dq.queue.exists(video_url) or dq.pending.exists(video_url)
+
+    with (
+        patch.object(DownloadQueue, "_start_live_monitor"),
+        patch.object(DownloadQueue, "_DownloadQueue__start_download", AsyncMock()),
+        patch.object(DownloadQueue, "_DownloadQueue__extract_info", lambda *_args, **_kwargs: stream("is_live")),
+    ):
+        await dq.add_entry(stream(live_status), options)
+        assert is_queued(url)
+        await dq.cancel([url])
+
+        assert await dq.add_entry(stream("is_live"), options) == {"status": "ok"}
+        await dq.add_entry(stream("is_live", other), options)
+        assert not is_queued(url)
+        assert is_queued(other)
+
+        # Adding it by hand clears the cancel, also under another URL.
+        await dq.add(typed, options)
+        assert is_queued(url)
+        await dq.queue.delete(url)
+        await dq.pending.delete(url)
+        await dq.add_entry(stream("is_live"), options)
+        assert is_queued(url)
+
+
 def test_every_download_info_field_has_a_default_for_old_records():
     # A field missing from _DOWNLOAD_INFO_DEFAULTS is simply absent on records
     # written before it existed, and reading it then raises AttributeError.
