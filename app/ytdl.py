@@ -1754,6 +1754,11 @@ class DownloadQueue:
                     video_password=getattr(info, 'video_password', None),
                 ),
             )
+            if not isinstance(entry, dict):
+                # How yt-dlp reports a failed extraction when ignoreerrors is
+                # set. Read as a result, it crashed below without being
+                # counted, and the stream was probed every minute for good.
+                raise yt_dlp.utils.YoutubeDLError('yt-dlp returned no information about the stream')
         except Exception as exc:
             # Treat all probe failures (transient network blips, rate limits,
             # extractor errors) as recoverable up to a point: retry on the next

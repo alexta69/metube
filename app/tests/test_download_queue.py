@@ -2191,6 +2191,38 @@ async def test_probe_gives_up_after_max_failures(dq_env):
 
 
 @pytest.mark.asyncio
+async def test_probe_that_returns_nothing_counts_as_a_failure(dq_env):
+    # With ignoreerrors in YTDL_OPTIONS, yt-dlp reports a failed extraction by
+    # returning None rather than raising. That was read as a successful probe,
+    # which then crashed on the missing result: the failure was never counted,
+    # so a stream that was gone was probed every minute for good.
+    import ytdl
+
+    notifier = AsyncMock()
+    url = "https://example.com/live-gone"
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", AsyncMock()):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+    download = dq.queue.get(url)
+
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", lambda self, *a, **k: None):
+        await dq._probe_scheduled_download(download)
+        assert download.info.status == "scheduled"
+        assert dq._scheduled_probe_failures[url] == 1
+        assert dq._scheduled_probe_at[url] > time.time()
+
+        for _ in range(ytdl._LIVE_PROBE_MAX_FAILURES - 1):
+            await dq._probe_scheduled_download(download)
+
+    assert url not in dq._scheduled_probe_at
+    assert not dq.queue.exists(url)
+    assert dq.done.exists(url)
+    assert download.info.status == "error"
+    assert download.info.msg
+    notifier.completed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_probe_recovers_after_transient_then_starts(dq_env):
     """A transient failure followed by a successful live probe should start the download."""
     import ytdl
