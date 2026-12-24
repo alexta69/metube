@@ -7,8 +7,10 @@ playlist could lead it to an internal host.
 
 While a guard is in force, ffmpeg is given an HTTP proxy that listens on
 loopback for as long as ffmpeg runs, and connects under the same guard as the
-download that started it. ffmpeg sends everything a playlist leads to through
-its proxy: segments, keys, and redirects.
+download that started it. ffmpeg sends what a playlist leads to through its
+proxy: segments, keys, and redirects. One case is known to get past it, a
+playlist URL in ffmpeg's own ``httpproxy`` protocol: see the known limitations
+in ``url_guard``.
 
 Importing this module is what applies it, to every ``FFmpegFD`` in the process.
 That includes the main process, where yt-dlp can test a format during an add.
@@ -36,6 +38,9 @@ _CONNECT_TIMEOUT = 30
 
 # What an http(s) input may open. ffmpeg's default for these also has rtp and
 # udp, which an SDP document can point anywhere and no HTTP proxy carries.
+# httpproxy has to stay although a playlist can name it (a known limitation,
+# see url_guard): ffmpeg opens it to reach an https host through the proxy,
+# and without it every https input fails.
 _HTTP_PROTOCOLS = 'http,https,httpproxy,tls,tcp,crypto,data'
 
 # Schemes ffmpeg connects for by itself, proxy or not. The host is checked

@@ -32,6 +32,15 @@ all of these:
   an ``external_downloader`` the operator configures, such as aria2c.
 * ffmpeg connects directly to ``rtmp`` and ``ftp`` media URLs. Their host is
   checked just before, but a rebinding hostname can change in between.
+* A playlist ffmpeg reads (HLS, DASH) can make it connect to a host directly,
+  past ``ffmpeg_guard``'s proxy, by giving a URL in ffmpeg's ``httpproxy``
+  protocol: the one ffmpeg uses to open a tunnel through an HTTP proxy, which
+  dials the host the URL names. ffmpeg's playlist check lets it through
+  because it accepts any protocol whose name starts with ``http``, and the
+  protocol cannot come off the whitelist, since ffmpeg opens it itself for
+  every https URL it fetches through a proxy. What the host is sent is an HTTP
+  ``CONNECT`` request. Confirmed on ffmpeg 8.1 and 9.1; closing it needs either
+  a fix in ffmpeg or confining the ffmpeg process at the OS level.
 * When a proxy carries the fetch and resolves hostnames itself (an HTTP proxy,
   ``socks5h``, ``socks4a``, or the plain ``socks5`` yt-dlp rewrites to
   ``socks5h``), ``validate_url`` cannot check where a *hostname* leads: the

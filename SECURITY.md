@@ -30,6 +30,16 @@ UI, and it has no way to tell which domain names are yours. An authenticating
 reverse proxy prevents this, and so does serving MeTube only over HTTPS. Make
 sure MeTube's plain HTTP port can't be reached around the proxy.
 
+**Downloads that ffmpeg fetches** have a known gap in the protection against
+reaching internal addresses. MeTube refuses to connect to private, loopback and
+other internal addresses, and that covers the downloads yt-dlp hands to ffmpeg:
+clips, live streams and some playlists. One case is not covered. A playlist
+served by the site being downloaded from can make ffmpeg open a connection to an
+address on your network and send it an HTTP `CONNECT` request. This comes from
+how ffmpeg accepts the URLs in a playlist, and MeTube cannot filter it. Network
+isolation is the backstop, as for the rest of this protection: run MeTube where
+it cannot reach services that trust anything able to connect to them.
+
 ## CVEs
 
 Fixed vulnerabilities are published as GitHub security advisories, which
