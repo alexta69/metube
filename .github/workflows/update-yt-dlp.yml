@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: '0 0 * * *'
 
+# The push uses AUTOUPDATE_PAT, not the workflow's token.
+permissions:
+  contents: read
+
 jobs:
   update-yt-dlp :
     runs-on: ubuntu-latest

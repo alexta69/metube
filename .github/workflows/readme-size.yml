@@ -8,6 +8,9 @@ on:
     paths:
       - 'README.md'
 
+permissions:
+  contents: read
+
 jobs:
   check-size:
     runs-on: ubuntu-latest

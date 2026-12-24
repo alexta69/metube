@@ -7,6 +7,10 @@ on:
     paths-ignore:
       - '**.md'
 
+# What the workflow's token may do. A job that needs more says so itself.
+permissions:
+  contents: read
+
 jobs:
   quality-checks:
     runs-on: ubuntu-latest
@@ -54,6 +58,9 @@ jobs:
   dockerhub-build-push:
     needs: quality-checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       -
         name: Get current date
@@ -143,6 +150,8 @@ jobs:
   create-release:
     needs: dockerhub-build-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Get current date
         id: date
