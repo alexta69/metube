@@ -435,6 +435,42 @@ class ConfigTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_presets_reload_follows_the_file_and_survives_a_bad_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "presets.json")
+
+            def write(text):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+            write('{"Subs": {"writesubtitles": true}}')
+            env = _base_env(YTDL_OPTIONS_PRESETS='{"Env": {"quiet": true}}', YTDL_OPTIONS_PRESETS_FILE=path)
+            with patch.dict(os.environ, env, clear=False):
+                c = Config()
+                self.assertEqual(sorted(c.YTDL_OPTIONS_PRESETS), ["Env", "Subs"])
+
+                write('{"Subs": {"writesubtitles": false}, "Audio": {"format": "bestaudio"}}')
+                self.assertEqual(c.load_ytdl_option_presets(), (True, ""))
+                self.assertEqual(sorted(c.YTDL_OPTIONS_PRESETS), ["Audio", "Env", "Subs"])
+                self.assertIs(c.YTDL_OPTIONS_PRESETS["Subs"]["writesubtitles"], False)
+                in_force = dict(c.YTDL_OPTIONS_PRESETS)
+
+                # The file is read while it is being edited. A reload that
+                # fails must not take the presets away: queued downloads and
+                # subscriptions name them.
+                for broken in ('{"Subs": {', "[]", '{"Subs": "not options"}'):
+                    with self.subTest(broken=broken):
+                        write(broken)
+                        success, msg = c.load_ytdl_option_presets()
+                        self.assertFalse(success)
+                        self.assertTrue(msg)
+                        self.assertEqual(c.YTDL_OPTIONS_PRESETS, in_force)
+                os.unlink(path)
+                os.mkdir(path)
+                with self.subTest("not a file"):
+                    self.assertFalse(c.load_ytdl_option_presets()[0])
+                    self.assertEqual(c.YTDL_OPTIONS_PRESETS, in_force)
+
 
 if __name__ == "__main__":
     unittest.main()

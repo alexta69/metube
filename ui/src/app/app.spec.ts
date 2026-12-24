@@ -93,6 +93,7 @@ class DownloadsServiceStub {
   formats: FormatCatalog | null = testCatalog();
   formatsChanged = new Subject<FormatCatalog>();
   ytdlOptionsChanged = new Subject<Record<string, unknown>>();
+  ytdlOptionPresetsChanged = new Subject<{ success: boolean; msg: string }>();
   updated = new Subject<void>();
   retryCalls: string[] = [];
 
@@ -1043,6 +1044,39 @@ describe('App', () => {
     app.retryDownload(download.url, download);
 
     expect(downloads.retryCalls).toEqual([download.url]);
+  });
+
+  it('fetches the presets again when the server reloads its presets file', () => {
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const app = fixture.componentInstance;
+    const downloads = TestBed.inject(DownloadsService) as unknown as DownloadsServiceStub;
+    app.ytdlOptionsPresets = ['Preset A'];
+    vi.spyOn(downloads, 'getPresets').mockReturnValue(of({ presets: ['Preset B'] }));
+
+    downloads.ytdlOptionPresetsChanged.next({ success: true, msg: '' });
+
+    expect(app.ytdlOptionPresetNames).toEqual(['Preset B']);
+    // A selected preset that no longer exists is dropped with it.
+    expect(app.ytdlOptionsPresets).toEqual([]);
+  });
+
+  it('reports a presets file that failed to reload and keeps the list', () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    const app = fixture.componentInstance;
+    const downloads = TestBed.inject(DownloadsService) as unknown as DownloadsServiceStub;
+    const getPresets = vi.spyOn(downloads, 'getPresets');
+
+    downloads.ytdlOptionPresetsChanged.next({ success: false, msg: 'YTDL_OPTIONS_PRESETS_FILE contents is invalid' });
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Error reloading yt-dlp option presets: YTDL_OPTIONS_PRESETS_FILE contents is invalid',
+    );
+    expect(getPresets).not.toHaveBeenCalled();
+    expect(app.ytdlOptionPresetNames).toEqual(['Preset A']);
+    errorSpy.mockRestore();
   });
 
   // The filter is a Python regex, matched on the server. A browser-side

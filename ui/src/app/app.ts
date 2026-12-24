@@ -220,6 +220,14 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
     this.getConfiguration();
     this.getYtdlOptionsUpdateTime();
     this.getYtdlOptionPresets();
+    // The server reloads its presets file when it changes: fetch the names again.
+    this.downloads.ytdlOptionPresetsChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
+      if (data.success) {
+        this.getYtdlOptionPresets();
+      } else {
+        this.toasts.error('Error reloading yt-dlp option presets: ' + data.msg);
+      }
+    });
     this.setTheme(this.activeTheme!);
 
     this.colorSchemeMediaQuery.addEventListener('change', this.onColorSchemeChanged);

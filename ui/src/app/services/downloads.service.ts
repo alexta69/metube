@@ -65,6 +65,7 @@ export class DownloadsService {
   queueChanged = new Subject<void>();
   doneChanged = new Subject<void>();
   ytdlOptionsChanged = new Subject<Record<string, unknown>>();
+  ytdlOptionPresetsChanged = new Subject<{ success: boolean; msg: string }>();
   configurationChanged = new Subject<Record<string, unknown>>();
   formatsChanged = new Subject<FormatCatalog>();
   updated = new Subject<void>();
@@ -160,6 +161,11 @@ export class DownloadsService {
     .subscribe((strdata: string) => {
       const data = JSON.parse(strdata);
       this.ytdlOptionsChanged.next(data);
+    });
+    this.socket.fromEvent('ytdl_option_presets_changed')
+    .pipe(takeUntilDestroyed())
+    .subscribe((strdata: string) => {
+      this.ytdlOptionPresetsChanged.next(JSON.parse(strdata));
     });
   }
 

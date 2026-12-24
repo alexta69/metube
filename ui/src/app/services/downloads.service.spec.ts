@@ -152,6 +152,15 @@ describe('DownloadsService', () => {
     expect(seen).toEqual([catalog]);
   });
 
+  it('passes on that the presets file was reloaded', () => {
+    const seen: { success: boolean; msg: string }[] = [];
+    service.ytdlOptionPresetsChanged.subscribe((data) => seen.push(data));
+
+    socket.emit('ytdl_option_presets_changed', JSON.stringify({ success: true, msg: '' }));
+
+    expect(seen).toEqual([{ success: true, msg: '' }]);
+  });
+
   it('getPresets() fetches configured preset names', () => {
     service.getPresets().subscribe((result) => {
       expect(result).toEqual({ presets: ['Preset A'] });

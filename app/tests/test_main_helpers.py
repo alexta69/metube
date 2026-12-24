@@ -551,21 +551,66 @@ class WatchOptionsFileTests(unittest.IsolatedAsyncioTestCase):
                 calls.append(1)
 
             stop = asyncio.Event()
-            with patch.object(main.config, 'YTDL_OPTIONS_FILE', path):
-                task = asyncio.create_task(main._watch_options_file(on_change, debounce=50, stop_event=stop))
+            task = asyncio.create_task(main._watch_file(path, on_change, debounce=50, stop_event=stop))
+            try:
+                await asyncio.sleep(0.5)  # let the watcher attach
+                for expected, body in enumerate(('{"a": 1}', '{"a": 22}'), start=1):
+                    tmp_path = path + '.tmp'
+                    with open(tmp_path, 'w') as f:
+                        f.write(body)
+                    os.replace(tmp_path, path)
+                    self.assertTrue(await self._wait_for(lambda: len(calls) >= expected),
+                                    f'replace #{expected} was not noticed')
+                with open(path, 'a') as f:
+                    f.write(' ')
+                self.assertTrue(await self._wait_for(lambda: len(calls) >= 3),
+                                'an in-place edit after the replaces was not noticed')
+            finally:
+                stop.set()
+                await asyncio.wait_for(task, timeout=5)
+
+    async def test_presets_file_is_reloaded_and_clients_are_told(self):
+        # The README has said the presets file is "reloaded when it changes"
+        # since presets were added, but only YTDL_OPTIONS_FILE was watched:
+        # presets changed on the next restart.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'presets.json')
+            with open(path, 'w') as f:
+                f.write('{"Old": {}}')
+            emitted = []
+
+            async def emit(event, data=None, **_kwargs):
+                emitted.append((event, json.loads(data)))
+
+            stop = asyncio.Event()
+            with patch.object(main.config, 'YTDL_OPTIONS_PRESETS_FILE', path), \
+                    patch.object(main.config, 'YTDL_OPTIONS_PRESETS', {"Old": {}}), \
+                    patch.dict(os.environ, {'YTDL_OPTIONS_PRESETS': '{}'}), \
+                    patch.object(main.sio, 'emit', emit):
+                started = []
+                with patch.object(main.bg_tasks, 'create_task', lambda coro, name=None: started.append((name, coro))):
+                    await main.watch_files()
+                names = [name for name, _coro in started]
+                for _name, coro in started:
+                    coro.close()
+                self.assertIn('watch_ytdl_option_presets_file', names)
+
+                task = asyncio.create_task(
+                    main._watch_file(path, main._reload_ytdl_option_presets, debounce=50, stop_event=stop))
                 try:
-                    await asyncio.sleep(0.5)  # let the watcher attach
-                    for expected, body in enumerate(('{"a": 1}', '{"a": 22}'), start=1):
-                        tmp_path = path + '.tmp'
-                        with open(tmp_path, 'w') as f:
-                            f.write(body)
-                        os.replace(tmp_path, path)
-                        self.assertTrue(await self._wait_for(lambda: len(calls) >= expected),
-                                        f'replace #{expected} was not noticed')
-                    with open(path, 'a') as f:
-                        f.write(' ')
-                    self.assertTrue(await self._wait_for(lambda: len(calls) >= 3),
-                                    'an in-place edit after the replaces was not noticed')
+                    await asyncio.sleep(0.5)
+                    with open(path + '.tmp', 'w') as f:
+                        f.write('{"New": {"writesubtitles": true}}')
+                    os.replace(path + '.tmp', path)
+                    self.assertTrue(await self._wait_for(lambda: len(emitted) >= 1), 'the change was not noticed')
+                    self.assertEqual(sorted(main.config.YTDL_OPTIONS_PRESETS), ['New'])
+                    self.assertEqual(emitted[0], ('ytdl_option_presets_changed', {'success': True, 'msg': ''}))
+
+                    with open(path, 'w') as f:
+                        f.write('{"New": ')
+                    self.assertTrue(await self._wait_for(lambda: len(emitted) >= 2), 'the bad save was not noticed')
+                    self.assertFalse(emitted[1][1]['success'])
+                    self.assertEqual(sorted(main.config.YTDL_OPTIONS_PRESETS), ['New'])
                 finally:
                     stop.set()
                     await asyncio.wait_for(task, timeout=5)
@@ -581,14 +626,13 @@ class WatchOptionsFileTests(unittest.IsolatedAsyncioTestCase):
                 calls.append(1)
 
             stop = asyncio.Event()
-            with patch.object(main.config, 'YTDL_OPTIONS_FILE', path):
-                task = asyncio.create_task(main._watch_options_file(on_change, debounce=50, stop_event=stop))
-                try:
-                    await asyncio.sleep(0.5)
-                    with open(os.path.join(tmp, 'other.txt'), 'w') as f:
-                        f.write('x')
-                    await asyncio.sleep(1.0)
-                    self.assertEqual(calls, [])
-                finally:
-                    stop.set()
-                    await asyncio.wait_for(task, timeout=5)
+            task = asyncio.create_task(main._watch_file(path, on_change, debounce=50, stop_event=stop))
+            try:
+                await asyncio.sleep(0.5)
+                with open(os.path.join(tmp, 'other.txt'), 'w') as f:
+                    f.write('x')
+                await asyncio.sleep(1.0)
+                self.assertEqual(calls, [])
+            finally:
+                stop.set()
+                await asyncio.wait_for(task, timeout=5)

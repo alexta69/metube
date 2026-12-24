@@ -354,34 +354,43 @@ class Config:
         return (True, '')
 
     def load_ytdl_option_presets(self) -> tuple[bool, str]:
+        """(Re)build YTDL_OPTIONS_PRESETS from the environment and the presets file.
+
+        As with load_ytdl_options, the presets are replaced only once all of
+        it has loaded: the file is reloaded whenever it changes, which catches
+        it half-saved, and queued downloads and subscriptions name presets.
+        """
+        def are_presets(value):
+            return isinstance(value, dict) and all(
+                isinstance(name, str) and isinstance(options, dict) for name, options in value.items())
+
         try:
-            self.YTDL_OPTIONS_PRESETS = self._env_json('YTDL_OPTIONS_PRESETS')
-            assert isinstance(self.YTDL_OPTIONS_PRESETS, dict)
-            assert all(isinstance(name, str) and isinstance(options, dict) for name, options in self.YTDL_OPTIONS_PRESETS.items())
+            presets = self._env_json('YTDL_OPTIONS_PRESETS')
+            assert are_presets(presets)
         except (json.decoder.JSONDecodeError, AssertionError):
             msg = 'Environment variable YTDL_OPTIONS_PRESETS is invalid'
             log.error(msg)
             return (False, msg)
 
-        if not self.YTDL_OPTIONS_PRESETS_FILE:
-            return (True, '')
+        if self.YTDL_OPTIONS_PRESETS_FILE:
+            log.info(f'Loading yt-dlp option presets from "{self.YTDL_OPTIONS_PRESETS_FILE}"')
+            if not os.path.exists(self.YTDL_OPTIONS_PRESETS_FILE):
+                msg = f'File "{self.YTDL_OPTIONS_PRESETS_FILE}" not found'
+                log.error(msg)
+                return (False, msg)
+            try:
+                with open(self.YTDL_OPTIONS_PRESETS_FILE) as json_data:
+                    opts = json.load(json_data)
+                assert are_presets(opts)
+            # OSError and ValueError (JSON or text decoding) are reported like
+            # any other bad file: raised, they would end the watcher task.
+            except (OSError, ValueError, AssertionError):
+                msg = 'YTDL_OPTIONS_PRESETS_FILE contents is invalid'
+                log.error(msg)
+                return (False, msg)
+            presets.update(opts)
 
-        log.info(f'Loading yt-dlp option presets from "{self.YTDL_OPTIONS_PRESETS_FILE}"')
-        if not os.path.exists(self.YTDL_OPTIONS_PRESETS_FILE):
-            msg = f'File "{self.YTDL_OPTIONS_PRESETS_FILE}" not found'
-            log.error(msg)
-            return (False, msg)
-        try:
-            with open(self.YTDL_OPTIONS_PRESETS_FILE) as json_data:
-                opts = json.load(json_data)
-            assert isinstance(opts, dict)
-            assert all(isinstance(name, str) and isinstance(options, dict) for name, options in opts.items())
-        except (json.decoder.JSONDecodeError, AssertionError):
-            msg = 'YTDL_OPTIONS_PRESETS_FILE contents is invalid'
-            log.error(msg)
-            return (False, msg)
-
-        self.YTDL_OPTIONS_PRESETS.update(opts)
+        self.YTDL_OPTIONS_PRESETS = presets
         return (True, '')
 
 config = Config()
@@ -922,8 +931,8 @@ def _options_file_signature(path: str):
     return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-async def _watch_options_file(on_change, *, debounce: int = 1600, stop_event=None) -> None:
-    """Call *on_change* whenever YTDL_OPTIONS_FILE changes.
+async def _watch_file(path: str, on_change, *, debounce: int = 1600, stop_event=None) -> None:
+    """Call *on_change* whenever the options or presets file at *path* changes.
 
     Watches the file's directory, not the file. A watch on the file itself is
     tied to its inode, and editors, `sed -i` and config tools save by writing a
@@ -931,7 +940,7 @@ async def _watch_options_file(on_change, *, debounce: int = 1600, stop_event=Non
     and every change after it was not. Non-recursive, so an options file kept
     in the download directory does not put a watch on the whole library.
     """
-    path = os.path.abspath(config.YTDL_OPTIONS_FILE)
+    path = os.path.abspath(path)
     last = _options_file_signature(path)
     async for _changes in awatch(
         os.path.dirname(path), recursive=False, debounce=debounce, stop_event=stop_event,
@@ -948,15 +957,28 @@ async def _reload_ytdl_options() -> None:
     await sio.emit('ytdl_options_changed', serializer.encode(get_options_update_time(success, msg)))
 
 
+async def _reload_ytdl_option_presets() -> None:
+    success, msg = config.load_ytdl_option_presets()
+    # Open pages list the presets by name, so they are told to fetch them again.
+    await sio.emit('ytdl_option_presets_changed', serializer.encode({'success': success, 'msg': msg}))
+
+
 async def watch_files():
-    log.info(f'Starting Watch File: {config.YTDL_OPTIONS_FILE}')
-    bg_tasks.create_task(_watch_options_file(_reload_ytdl_options), name="watch_ytdl_options_file")
+    if config.YTDL_OPTIONS_FILE:
+        log.info(f'Starting Watch File: {config.YTDL_OPTIONS_FILE}')
+        bg_tasks.create_task(
+            _watch_file(config.YTDL_OPTIONS_FILE, _reload_ytdl_options), name="watch_ytdl_options_file")
+    if config.YTDL_OPTIONS_PRESETS_FILE:
+        log.info(f'Starting Watch File: {config.YTDL_OPTIONS_PRESETS_FILE}')
+        bg_tasks.create_task(
+            _watch_file(config.YTDL_OPTIONS_PRESETS_FILE, _reload_ytdl_option_presets),
+            name="watch_ytdl_option_presets_file")
 
 async def _watch_files_startup(app):
     await watch_files()
 
 
-if config.YTDL_OPTIONS_FILE:
+if config.YTDL_OPTIONS_FILE or config.YTDL_OPTIONS_PRESETS_FILE:
     app.on_startup.append(_watch_files_startup)
 
 
