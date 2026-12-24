@@ -1081,6 +1081,73 @@ describe('App', () => {
     expect(app['buildAddPayload']().folder).toBe('');
   });
 
+  it('keeps the add in progress when the request to cancel it fails', () => {
+    // A failed request arrives as an error status, not as an error: it was
+    // taken for success, and the form went back to idle with the add still
+    // running on the server and its result no longer listened for.
+    const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const adding = new Subject<{ status: 'ok' | 'error'; msg?: string }>();
+    vi.spyOn(downloads, 'add').mockReturnValue(adding as never);
+    const cancelAdd = vi
+      .spyOn(downloads, 'cancelAdd')
+      .mockReturnValue(of({ status: 'error', msg: '0: Unknown Error' }) as never);
+    app.addUrl = 'https://example.com/playlist';
+    app.addDownload();
+    expect(app.addInProgress).toBe(true);
+
+    app.cancelAdding();
+
+    expect(cancelAdd).toHaveBeenCalled();
+    expect(app.addInProgress).toBe(true);
+    // Not "Canceling...": the Cancel button is offered again.
+    expect(app.cancelRequested).toBe(false);
+    expect(errorSpy).toHaveBeenCalledWith('Error canceling: 0: Unknown Error');
+
+    // The add's own result still ends it.
+    adding.next({ status: 'ok' });
+    expect(app.addInProgress).toBe(false);
+    expect(app.addUrl).toBe('');
+    errorSpy.mockRestore();
+  });
+
+  it('says nothing about a failed cancel once the add has ended by itself', () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const adding = new Subject<{ status: 'ok' | 'error'; msg?: string }>();
+    const canceling = new Subject<{ status: 'ok' | 'error'; msg?: string }>();
+    vi.spyOn(downloads, 'add').mockReturnValue(adding as never);
+    vi.spyOn(downloads, 'cancelAdd').mockReturnValue(canceling as never);
+    app.addUrl = 'https://example.com/playlist';
+    app.addDownload();
+    app.cancelAdding();
+
+    adding.next({ status: 'ok' });
+    canceling.next({ status: 'error', msg: '0: Unknown Error' });
+
+    expect(app.addInProgress).toBe(false);
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it('goes back to idle when the add is canceled', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const adding = new Subject<{ status: 'ok' | 'error'; msg?: string }>();
+    vi.spyOn(downloads, 'add').mockReturnValue(adding as never);
+    app.addUrl = 'https://example.com/playlist';
+    app.addDownload();
+
+    app.cancelAdding();
+
+    expect(app.addInProgress).toBe(false);
+    expect(adding.observed).toBe(false);
+    // The URL stays, to be changed or sent again.
+    expect(app.addUrl).toBe('https://example.com/playlist');
+  });
+
   it('retries a failed download by its server-side queue id', () => {
     const fixture = TestBed.createComponent(App);
     const app = child(fixture, CompletedSectionComponent);

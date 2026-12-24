@@ -841,16 +841,24 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
   }
 
   cancelAdding() {
+    const adding = this.addRequestSub;
     this.cancelRequested = true;
-    this.downloads.cancelAdd().subscribe({
-      next: () => {
-        this.addRequestSub?.unsubscribe();
-        this.resetAddState();
-      },
-      error: (err) => {
-        this.cancelRequested = false;
-        console.error('Failed to cancel adding:', err?.message || err);
+    this.downloads.cancelAdd().subscribe((status: Status) => {
+      if (this.addRequestSub !== adding) {
+        // The add ended, or another began, while this was on its way.
+        return;
       }
+      if (status.status === 'error') {
+        // A failed request arrives as an error status, not as an error. The
+        // add is still running on the server: stay in progress, listening
+        // for its result, and offer Cancel again.
+        this.cancelRequested = false;
+        this.toasts.error(`Error canceling: ${status.msg}`);
+        this.cdr.markForCheck();
+        return;
+      }
+      this.addRequestSub?.unsubscribe();
+      this.resetAddState();
     });
   }
 
