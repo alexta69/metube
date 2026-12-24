@@ -226,6 +226,18 @@ class SanitizePathComponentTests(unittest.TestCase):
 class ResolveOuttmplFieldsTests(unittest.TestCase):
     """Tests for _resolve_outtmpl_fields (delegates to yt-dlp's template engine)."""
 
+    def test_builds_no_yt_dlp_instance_per_call(self):
+        # This runs on the event loop once per playlist entry as a playlist is
+        # added, and building a YoutubeDL takes tens of milliseconds: a
+        # 1000-item playlist spent over half a minute of loop time on it.
+        def refuse(*args, **kwargs):
+            raise AssertionError("built a YoutubeDL to evaluate a template")
+
+        with patch("ytdl.yt_dlp.YoutubeDL", refuse):
+            result = _resolve_outtmpl_fields(
+                "%(playlist_title)s/%(title)s.%(ext)s", {"playlist_title": "My PL"}, ("playlist",))
+        self.assertEqual(result, "My PL/%(title)s.%(ext)s")
+
     def test_simple_playlist_substitution(self):
         info = {"playlist_title": "My PL", "playlist_index": "03"}
         result = _resolve_outtmpl_fields("%(playlist_title)s/%(title)s.%(ext)s", info, ("playlist",))

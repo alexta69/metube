@@ -425,6 +425,14 @@ _OUTTMPL_FIELD_RE = re.compile(
 )
 
 
+# The instance _resolve_outtmpl_fields evaluates templates with. Built once:
+# that runs on the event loop for every entry of a playlist being added, and
+# building a YoutubeDL takes tens of milliseconds, which for a 1000-item
+# playlist came to over half a minute of blocked loop. It never fetches
+# anything, so it holds no connections that would need closing.
+_OUTTMPL_EVALUATOR = yt_dlp.YoutubeDL({'quiet': True})
+
+
 def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str, ...]) -> str:
     """Resolve specific fields in an output template using yt-dlp's template engine.
 
@@ -436,20 +444,15 @@ def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str,
     reference, giving access to the full yt-dlp template syntax (defaults,
     conditional formatting, math operations, datetime formatting, etc.).
     """
-    matches = list(_OUTTMPL_FIELD_RE.finditer(template))
-    if not matches:
-        return template
-
-    with yt_dlp.YoutubeDL({'quiet': True}) as ydl:
-        for match in reversed(matches):
-            key = match.group('key')
-            if key is None:
-                continue
-            root = re.match(r'\w+', key)
-            if root is None or not root.group(0).startswith(prefixes):
-                continue
-            resolved = ydl.evaluate_outtmpl(match.group(0), info_dict)
-            template = template[:match.start()] + resolved + template[match.end():]
+    for match in reversed(list(_OUTTMPL_FIELD_RE.finditer(template))):
+        key = match.group('key')
+        if key is None:
+            continue
+        root = re.match(r'\w+', key)
+        if root is None or not root.group(0).startswith(prefixes):
+            continue
+        resolved = _OUTTMPL_EVALUATOR.evaluate_outtmpl(match.group(0), info_dict)
+        template = template[:match.start()] + resolved + template[match.end():]
 
     return template
 
