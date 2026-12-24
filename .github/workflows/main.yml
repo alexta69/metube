@@ -81,6 +81,36 @@ jobs:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Each platform's image is built and run before anything is pushed. The
+      # push below builds from the same cache, so it publishes what was tested.
+      -
+        name: Build the amd64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          build-args: |
+            VERSION=${{ steps.date.outputs.date }}
+          tags: metube-test:amd64
+      -
+        name: Test the amd64 image
+        run: .github/scripts/test-image.sh metube-test:amd64 linux/amd64
+      -
+        name: Build the arm64 image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          load: true
+          provenance: false
+          build-args: |
+            VERSION=${{ steps.date.outputs.date }}
+          tags: metube-test:arm64
+      -
+        name: Test the arm64 image
+        run: .github/scripts/test-image.sh metube-test:arm64 linux/arm64
       -
         name: Build and push
         uses: docker/build-push-action@v7

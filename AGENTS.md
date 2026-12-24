@@ -102,6 +102,10 @@ release the same day. **Master is continuously released** — a PR must be
 release-ready exactly as merged; there is no stabilization window for follow-up
 fixes.
 
+Before the images are pushed, CI starts each one and downloads a generated clip
+with it (`.github/scripts/test-image.sh`). To run that against a local build:
+`.github/scripts/test-image.sh <image>`.
+
 ## Commit messages
 
 A commit that resolves an issue must close it, with a GitHub closing keyword in
