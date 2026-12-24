@@ -443,6 +443,30 @@ class GetCustomDirsTests(unittest.TestCase):
         self.assertIn("audio_download_dir", result)
         self.assertIn("", result["download_dir"])
 
+    def test_cache_lasts_from_the_end_of_a_slow_walk(self):
+        # The cache was stamped with the time the walk began. On a library
+        # that takes longer to walk than the cache lives, every entry was
+        # stale the moment it was stored, and each request walked again.
+        clock = [1000.0]
+        walks = []
+
+        def slow_walk(base):
+            walks.append(base)
+            clock[0] += 60  # far longer than the cache lives
+            return [""]
+
+        with patch.object(main, "_custom_dirs_cache", None), \
+                patch.object(main, "_list_subdirs", slow_walk), \
+                patch.object(main.time, "monotonic", lambda: clock[0]):
+            first = main.get_custom_dirs()
+            walked_once = len(walks)
+            self.assertIs(main.get_custom_dirs(), first)
+            self.assertEqual(len(walks), walked_once)
+
+            clock[0] += main._CUSTOM_DIRS_CACHE_TTL_SECONDS + 1
+            main.get_custom_dirs()
+            self.assertGreater(len(walks), walked_once)
+
     def test_lists_subdirectories_relative_to_the_base_minus_excluded_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             for d in ("Music/Albums", ".hidden", "@eaDir", "Shows"):

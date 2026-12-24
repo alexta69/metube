@@ -1531,7 +1531,10 @@ def get_custom_dirs():
         "download_dir": download_dir,
         "audio_download_dir": audio_download_dir
     }
-    _custom_dirs_cache = (key, now, result)
+    # Stamped once the walk is done, not with the time it began: a library
+    # that takes longer to walk than the cache lives would otherwise never
+    # be served from it.
+    _custom_dirs_cache = (key, time.monotonic(), result)
     return result
 
 @routes.get(config.URL_PREFIX)
