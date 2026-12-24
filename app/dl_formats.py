@@ -114,13 +114,16 @@ def get_format(download_type: str, codec: str, format: str, quality: str) -> str
         vres = f"[height<={quality}]" if quality not in ("best", "worst") else ""
         vcombo = vres + vfmt
         codec_filter = CODEC_FILTER_MAP.get(codec, "")
+        # Only the video gets worse: yt-dlp ranks audio by language before
+        # bitrate, so "worstaudio" can be a dubbed track in another language.
+        pick = "worst" if quality == "worst" else "best"
 
         if format == "ios":
-            return f"bestvideo[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio[acodec=aac]/bestvideo[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio{afmt}/bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
+            return f"{pick}video[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio[acodec=aac]/{pick}video[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio{afmt}/{pick}video{vcombo}+bestaudio{afmt}/{pick}{vcombo}"
 
         if codec_filter:
-            return f"bestvideo{codec_filter}{vcombo}+bestaudio{afmt}/bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
-        return f"bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
+            return f"{pick}video{codec_filter}{vcombo}+bestaudio{afmt}/{pick}video{vcombo}+bestaudio{afmt}/{pick}{vcombo}"
+        return f"{pick}video{vcombo}+bestaudio{afmt}/{pick}{vcombo}"
 
     raise ValueError(f"Unknown download_type {download_type}")
 

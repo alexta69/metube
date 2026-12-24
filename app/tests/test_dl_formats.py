@@ -55,6 +55,20 @@ class DlFormatsTests(unittest.TestCase):
         self.assertNotIn("height<=", get_format("video", "auto", "any", "best"))
         self.assertNotIn("height<=", get_format("video", "auto", "any", "worst"))
 
+    def test_video_worst_quality_selects_the_worst_video(self):
+        self.assertEqual(
+            get_format("video", "auto", "any", "worst"), "worstvideo+bestaudio/worst"
+        )
+        self.assertEqual(
+            get_format("video", "auto", "mp4", "worst"),
+            "worstvideo[ext=mp4]+bestaudio[ext=m4a]/worst[ext=mp4]",
+        )
+        for codec in ("auto", "h264", "h265", "av1", "vp9"):
+            for fmt in ("any", "mp4", "ios"):
+                with self.subTest(codec=codec, format=fmt):
+                    selector = get_format("video", codec, fmt, "worst")
+                    self.assertNotIn("best", selector.replace("bestaudio", ""))
+
     def test_video_codec_filters(self):
         self.assertIn("h264", get_format("video", "h264", "any", "best"))
         self.assertIn("hevc", get_format("video", "h265", "any", "best"))
