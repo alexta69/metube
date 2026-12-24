@@ -452,6 +452,17 @@ async def test_subscribe_defaults_sponsorblock_off(mock_dqueue, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_subscribe_rejects_a_check_interval_too_large_for_an_int(mock_dqueue, monkeypatch):
+    # float("inf") is what json.loads makes of 1e999; int() raises
+    # OverflowError for it, which used to escape as a 500.
+    monkeypatch.setattr(main.submgr, "add_subscription", AsyncMock(return_value={"status": "ok"}))
+    req = _json_request({**_valid_video_add_body(), "check_interval_minutes": float("inf")})
+    with pytest.raises(web.HTTPBadRequest, match="check_interval_minutes"):
+        await main.subscribe(req)
+    main.submgr.add_subscription.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_add_audio_auto_passes_audio_tags(mock_dqueue):
     req = _json_request(
         _valid_video_add_body(download_type="audio", format="auto", audio_tags="none")

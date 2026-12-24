@@ -1046,7 +1046,8 @@ class SubscriptionManager:
         if "check_interval_minutes" in changes:
             try:
                 validated_interval = max(1, int(changes["check_interval_minutes"]))
-            except (TypeError, ValueError):
+            # OverflowError: an infinite float, which json.loads makes of 1e999.
+            except (TypeError, ValueError, OverflowError):
                 return {"status": "error", "msg": "check_interval_minutes must be an integer"}
             interval_set = True
 

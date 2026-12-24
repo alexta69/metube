@@ -13,6 +13,7 @@ import ssl
 import socketio
 import logging
 import json
+import math
 import mimetypes
 import pathlib
 import re
@@ -594,16 +595,20 @@ def _parse_youtube_t_compact(value: str) -> float | None:
     v = value.strip()
     if not v:
         return None
+    # A run of digits can be longer than a float holds: float() then gives
+    # infinity for a decimal and raises OverflowError for an int.
     if re.fullmatch(r'-?\d+(\.\d+)?', v):
         sec = float(v)
-        return sec if sec >= 0 else None
+        return sec if 0 <= sec < math.inf else None
     m = _YOUTUBE_T_COMPACT_RE.match(v)
     if m and any(m.groups()):
         hours = int(m.group(1) or 0)
         minutes = int(m.group(2) or 0)
         seconds = int(m.group(3) or 0)
-        total = hours * 3600 + minutes * 60 + seconds
-        return float(total) if total >= 0 else None
+        try:
+            return float(hours * 3600 + minutes * 60 + seconds)
+        except OverflowError:
+            return None
     return None
 
 
@@ -629,13 +634,29 @@ def _parse_clock_timestamp(s: str) -> float:
 
 
 def _parse_clip_timestamp_value(value) -> float:
-    """Coerce a clip boundary from JSON to seconds (non-negative)."""
+    """Coerce a clip boundary from JSON to seconds (non-negative, finite).
+
+    Finite has to be checked: json.loads accepts NaN and Infinity, and float()
+    accepts their spellings. Such a value was stored with the download and
+    sent to every browser as a bare NaN or Infinity, which JSON.parse refuses,
+    so the page showed no queue at all.
+    """
+    seconds = _clip_timestamp_seconds(value)
+    if not math.isfinite(seconds):
+        raise web.HTTPBadRequest(reason='clip timestamp must be a finite number')
+    return seconds
+
+
+def _clip_timestamp_seconds(value) -> float:
     if isinstance(value, bool):
         raise web.HTTPBadRequest(reason='clip timestamp must be a number or string')
     if isinstance(value, (int, float)):
         if value < 0:
             raise web.HTTPBadRequest(reason='clip timestamp must be non-negative')
-        return float(value)
+        try:
+            return float(value)
+        except OverflowError as exc:
+            raise web.HTTPBadRequest(reason='clip timestamp must be a finite number') from exc
     s = str(value).strip()
     if not s:
         raise web.HTTPBadRequest(reason='clip timestamp cannot be empty')
@@ -980,7 +1001,8 @@ def _playlist_item_limit_field(post: dict) -> int:
         raise web.HTTPBadRequest(reason='playlist_item_limit must be an integer')
     try:
         value = int(value)
-    except (TypeError, ValueError) as exc:
+    # OverflowError: an infinite float, which is what json.loads makes of 1e999.
+    except (TypeError, ValueError, OverflowError) as exc:
         raise web.HTTPBadRequest(reason='playlist_item_limit must be an integer') from exc
     if value < 0:
         raise web.HTTPBadRequest(reason='playlist_item_limit must not be negative')
@@ -1182,7 +1204,7 @@ async def subscribe(request):
         cic = config.SUBSCRIPTION_DEFAULT_CHECK_INTERVAL
     try:
         cic = int(cic)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise web.HTTPBadRequest(reason='check_interval_minutes must be an integer') from exc
     if cic < 1:
         raise web.HTTPBadRequest(reason='check_interval_minutes must be at least 1')

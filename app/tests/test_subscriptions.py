@@ -889,11 +889,14 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             stored = mgr.get(sub_id)
             self.assertTrue(stored.enabled)
 
-            update_result = await mgr.update_subscription(
-                sub_id, {"check_interval_minutes": "abc"}
-            )
-            self.assertEqual(update_result["status"], "error")
-            self.assertEqual(mgr.get(sub_id).check_interval_minutes, 60)
+            # float("inf") is what json.loads makes of 1e999.
+            for raw in ("abc", float("inf")):
+                with self.subTest(raw=raw):
+                    update_result = await mgr.update_subscription(
+                        sub_id, {"check_interval_minutes": raw}
+                    )
+                    self.assertEqual(update_result["status"], "error")
+                    self.assertEqual(mgr.get(sub_id).check_interval_minutes, 60)
 
     async def test_add_subscription_rejects_invalid_title_regex(self):
         with tempfile.TemporaryDirectory() as tmp:
