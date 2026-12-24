@@ -315,33 +315,40 @@ class Config:
         return json.loads(raw)
 
     def load_ytdl_options(self) -> tuple[bool, str]:
+        """(Re)build YTDL_OPTIONS from the environment and the options file.
+
+        The options are replaced only once all of it has loaded. The file is
+        reloaded whenever it changes, which catches it half-saved, and a
+        failure that cleared the options left downloads running without the
+        configured proxy or the uploaded cookies until the next good save.
+        """
         try:
-            self.YTDL_OPTIONS = self._env_json('YTDL_OPTIONS')
-            assert isinstance(self.YTDL_OPTIONS, dict)
+            options = self._env_json('YTDL_OPTIONS')
+            assert isinstance(options, dict)
         except (json.decoder.JSONDecodeError, AssertionError):
             msg = 'Environment variable YTDL_OPTIONS is invalid'
             log.error(msg)
             return (False, msg)
 
-        if not self.YTDL_OPTIONS_FILE:
-            self._apply_runtime_overrides()
-            return (True, '')
+        if self.YTDL_OPTIONS_FILE:
+            log.info(f'Loading yt-dlp custom options from "{self.YTDL_OPTIONS_FILE}"')
+            if not os.path.exists(self.YTDL_OPTIONS_FILE):
+                msg = f'File "{self.YTDL_OPTIONS_FILE}" not found'
+                log.error(msg)
+                return (False, msg)
+            try:
+                with open(self.YTDL_OPTIONS_FILE) as json_data:
+                    opts = json.load(json_data)
+                assert isinstance(opts, dict)
+            # OSError and ValueError (JSON or text decoding) are reported like
+            # any other bad file: raised, they would end the watcher task.
+            except (OSError, ValueError, AssertionError):
+                msg = 'YTDL_OPTIONS_FILE contents is invalid'
+                log.error(msg)
+                return (False, msg)
+            options.update(opts)
 
-        log.info(f'Loading yt-dlp custom options from "{self.YTDL_OPTIONS_FILE}"')
-        if not os.path.exists(self.YTDL_OPTIONS_FILE):
-            msg = f'File "{self.YTDL_OPTIONS_FILE}" not found'
-            log.error(msg)
-            return (False, msg)
-        try:
-            with open(self.YTDL_OPTIONS_FILE) as json_data:
-                opts = json.load(json_data)
-            assert isinstance(opts, dict)
-        except (json.decoder.JSONDecodeError, AssertionError):
-            msg = 'YTDL_OPTIONS_FILE contents is invalid'
-            log.error(msg)
-            return (False, msg)
-
-        self.YTDL_OPTIONS.update(opts)
+        self.YTDL_OPTIONS = options
         self._apply_runtime_overrides()
         return (True, '')
 

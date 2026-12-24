@@ -336,6 +336,54 @@ class ConfigTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
+    def test_failed_reload_keeps_the_options_in_force(self):
+        # The file is reloaded whenever it changes, so it is read mid-edit. A
+        # reload that failed used to leave YTDL_OPTIONS empty: downloads ran
+        # without the configured proxy and without the uploaded cookies until
+        # the file parsed again.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "opts.json")
+
+            def write(text):
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+            write('{"proxy": "socks5://10.0.0.1:1080"}')
+            with patch.dict(os.environ, _base_env(YTDL_OPTIONS_FILE=path), clear=False):
+                c = Config()
+                c.set_runtime_override("cookiefile", "/tmp/c.txt")
+                in_force = {"proxy": "socks5://10.0.0.1:1080", "cookiefile": "/tmp/c.txt"}
+                self.assertEqual(c.YTDL_OPTIONS, in_force)
+
+                for broken in ('{"proxy": "socks5://10.0.0.1:1080",', "[]", "\xff\xfe"):
+                    with self.subTest(broken=broken):
+                        with open(path, "wb") as f:
+                            f.write(broken.encode("latin-1"))
+                        success, msg = c.load_ytdl_options()
+                        self.assertFalse(success)
+                        self.assertTrue(msg)
+                        self.assertEqual(c.YTDL_OPTIONS, in_force)
+
+                os.unlink(path)
+                with self.subTest("file removed"):
+                    self.assertFalse(c.load_ytdl_options()[0])
+                    self.assertEqual(c.YTDL_OPTIONS, in_force)
+
+                # Not readable as a file at all: reported, not raised, since an
+                # exception here would end the watcher and with it every reload.
+                os.mkdir(path)
+                with self.subTest("not a file"):
+                    self.assertFalse(c.load_ytdl_options()[0])
+                    self.assertEqual(c.YTDL_OPTIONS, in_force)
+                os.rmdir(path)
+
+                write('{"proxy": "http://proxy.example:3128"}')
+                self.assertEqual(c.load_ytdl_options(), (True, ""))
+                self.assertEqual(
+                    c.YTDL_OPTIONS,
+                    {"proxy": "http://proxy.example:3128", "cookiefile": "/tmp/c.txt"},
+                )
+
     def test_delete_file_on_trashcan_default_is_false(self):
         with patch.dict(os.environ, _base_env(), clear=False):
             c = Config()
