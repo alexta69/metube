@@ -859,6 +859,42 @@ async def test_saved_download_that_cannot_be_restored_is_kept_as_failed(dq_env):
 
 
 @pytest.mark.asyncio
+async def test_saved_download_that_raises_on_restore_does_not_end_the_import(dq_env):
+    # Restoring builds the yt-dlp format selector, which raises for a format
+    # the catalog no longer offers. Raised out of the import, that dropped
+    # every saved download after this one: the next state write no longer
+    # held them.
+    stale = "https://example.com/watch?v=1"
+    fine = "https://example.com/watch?v=2"
+    first = DownloadQueue(dq_env, AsyncMock())
+    for index, url in enumerate((stale, fine), start=1):
+        entry = {"_type": "video", "id": f"vid{index}", "title": f"Video {index}", "url": url, "webpage_url": url}
+        await first.add_entry(entry, DownloadOptions(auto_start=False))
+    first.close()
+
+    state_file = os.path.join(dq_env.STATE_DIR, "pending.json")
+    with open(state_file, encoding="utf-8") as f:
+        payload = json.load(f)
+    for item in payload["items"]:
+        if item["key"] == stale:
+            item["info"]["format"] = "retired"
+    with open(state_file, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+
+    notifier = AsyncMock()
+    second = DownloadQueue(dq_env, notifier)
+    await second._DownloadQueue__import_pending()
+
+    assert second.pending.exists(fine)
+    assert not second.pending.exists(stale)
+    restored = second.done.get(stale).info
+    assert restored.status == "error"
+    assert "retired" in restored.msg
+    notifier.completed.assert_awaited_once()
+    second.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("allowed", [False, True])
 async def test_restored_download_applies_overrides_only_while_allowed(dq_env, allowed):
     # A saved record never passes the request check that refuses overrides,

@@ -203,6 +203,61 @@ class PersistentQueueTests(unittest.IsolatedAsyncioTestCase):
                 any(name.startswith("queue.json.invalid.") for name in os.listdir(tmp))
             )
 
+    def test_unreadable_records_are_skipped_not_fatal(self):
+        # The completed queue loads as the server starts, so one record that
+        # raised here stopped every start until the file was edited by hand.
+        good = {
+            "id": "id1",
+            "title": "Title",
+            "url": "https://example.com/good",
+            "quality": "best",
+            "download_type": "video",
+            "codec": "auto",
+            "format": "any",
+            "status": "finished",
+            "timestamp": 5,
+        }
+
+        def without(field):
+            return {k: v for k, v in good.items() if k != field}
+
+        unreadable = [
+            {"key": "https://example.com/null", "info": None},
+            {"key": "https://example.com/no-timestamp", "info": without("timestamp")},
+            {"key": "https://example.com/bad-timestamp", "info": {**good, "timestamp": "soon"}},
+            {"key": "https://example.com/no-url", "info": without("url")},
+            {"key": "https://example.com/no-title", "info": without("title")},
+            {
+                "key": "https://example.com/bad-marker",
+                "info": {**good, "error": {"__metube_datetime__": "not a date"}},
+            },
+            {"key": ["not", "a", "string"], "info": good},
+            {"info": good},
+            "not an item",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "completed")
+            with open(path + ".json", "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "schema_version": 2,
+                        "kind": "persistent_queue:completed",
+                        "items": [*unreadable[:4], {"key": good["url"], "info": good}, *unreadable[4:]],
+                    },
+                    f,
+                )
+
+            pq = PersistentQueue("completed", path)
+            with self.assertLogs("ytdl", level="WARNING") as logs:
+                pq.load()
+
+            self.assertEqual(list(pq.dict), [good["url"]])
+            self.assertEqual(pq.get(good["url"]).info.title, "Title")
+            self.assertEqual(len(logs.records), len(unreadable))
+            # The file is left holding only what loaded, so the next start is quiet.
+            with open(path + ".json", encoding="utf-8") as f:
+                self.assertEqual([item["key"] for item in json.load(f)["items"]], [good["url"]])
+
     def test_loading_old_json_rewrites_to_compact_format(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "queue")

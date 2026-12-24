@@ -833,6 +833,12 @@ _PERSISTED_DOWNLOAD_FIELDS = (
 )
 
 
+# What a stored record must carry to be loaded: the fields nothing can give a
+# default (see _DOWNLOAD_INFO_DEFAULTS) and that the queue reads from every
+# record, whatever its state.
+_REQUIRED_STORED_FIELDS = ("url", "title", "timestamp")
+
+
 def _short_title_for_failed_url(url: str) -> str:
     """A concise display title for a URL that failed before yt-dlp could extract a
     real title (unsupported URL, SSRF-rejected, extraction error). The full URL
@@ -1467,21 +1473,45 @@ class PersistentQueue:
         await asyncio.get_running_loop().run_in_executor(
             self._store_executor, self.store.save, payload)
 
+    def _compact_stored_item(self, item):
+        """A stored item in the current compact form, or None if it cannot be used.
+
+        A record that does not decode, or lacks what every later step reads
+        from it, is dropped with a warning. Raised instead, it stopped the
+        whole queue from loading -- and the completed queue loads as the
+        server starts, so one bad record failed every start until the state
+        file was edited by hand.
+        """
+        key = item.get("key") if isinstance(item, dict) else None
+        try:
+            if not isinstance(key, str):
+                raise ValueError("it has no key")
+            info = _download_info_from_record(item["info"])
+            missing = [name for name in _REQUIRED_STORED_FIELDS if not hasattr(info, name)]
+            if missing:
+                raise ValueError(f"it has no {', '.join(missing)}")
+            # saved_items() sorts on it.
+            if isinstance(info.timestamp, bool) or not isinstance(info.timestamp, (int, float)):
+                raise ValueError("its timestamp is not a number")
+            return {
+                "key": key,
+                "info": _download_info_to_record(
+                    info, include_entry=self._should_persist_entry(item["info"])),
+            }
+        except Exception as exc:
+            log.warning(
+                "PersistentQueue:%s dropped a stored record it could not read (%r): %s",
+                self.identifier, key, exc)
+            return None
+
     def _load_state_items(self):
         payload = self.store.load()
         if payload is not None:
             items = payload.get("items")
             if isinstance(items, list):
                 compact_items = [
-                    {
-                        "key": item["key"],
-                        "info": _download_info_to_record(
-                            _download_info_from_record(item["info"]),
-                            include_entry=self._should_persist_entry(item["info"]),
-                        ),
-                    }
-                    for item in items
-                    if isinstance(item, dict) and "key" in item and "info" in item
+                    compact for compact in map(self._compact_stored_item, items)
+                    if compact is not None
                 ]
                 if payload.get("schema_version") != self.store.schema_version or compact_items != items:
                     self.store.save({"items": compact_items})
@@ -1586,7 +1616,14 @@ class DownloadQueue:
         # was removed, or CUSTOM_DIRS was switched off). Dropping it would lose
         # it without a trace, so keep it as a failed entry the user can see
         # and retry once the folder is usable again.
-        error = await self.__add_download(info, auto_start)
+        try:
+            error = await self.__add_download(info, auto_start)
+        except Exception as exc:
+            # A format the catalog no longer offers, for one. Raised out of
+            # here it ended the import, and the saved downloads after this
+            # one were gone at the next state write.
+            log.exception(f'could not restore download {info.url}')
+            error = {'status': 'error', 'msg': f'Could not restore the download: {exc}'}
         if error is not None:
             log.warning(f'could not restore download {info.url}: {error["msg"]}')
             info.status = 'error'
