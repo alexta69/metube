@@ -2889,3 +2889,151 @@ def test_flat_playlist_scan_reads_the_lazy_playlist_before_closing(dq_env):
     assert [e["id"] for e in entries] == ["v1"]
     assert len(closed) == 1
     assert "_request_director" not in closed[0].__dict__
+
+
+def _count_state_saves():
+    """Patch the state store to count the writes of each state file."""
+    import collections
+
+    from state_store import AtomicJsonStore
+
+    counts = collections.Counter()
+    orig_save = AtomicJsonStore.save
+
+    def save(store, data):
+        counts[os.path.basename(store.path)] += 1
+        return orig_save(store, data)
+
+    return patch("ytdl.AtomicJsonStore.save", save), counts
+
+
+def _stored_keys(persistent_queue):
+    with open(persistent_queue.path, encoding="utf-8") as f:
+        return [item["key"] for item in json.load(f)["items"]]
+
+
+def _flat_playlist(count, tag="v"):
+    urls = [f"https://example.com/watch?v={tag}{i}" for i in range(count)]
+    return urls, {"_type": "playlist", "id": f"PL{tag}", "title": "List", "entries": [
+        {"_type": "url", "id": f"{tag}{i}", "title": f"Video {i}", "url": url, "webpage_url": url}
+        for i, url in enumerate(urls)
+    ]}
+
+
+@pytest.mark.asyncio
+async def test_an_operation_on_many_downloads_writes_each_state_file_once(dq_env):
+    # Each queue change rewrote its whole state file, so adding, starting,
+    # canceling or clearing N downloads at once wrote N files of up to N
+    # records: on a 1,000-video playlist, a thousand rewrites and hundreds of
+    # megabytes for each of those steps.
+    notifier = AsyncMock()
+    dq = DownloadQueue(dq_env, notifier)
+    patcher, saves = _count_state_saves()
+    count = 12
+    with patcher, patch.object(DownloadQueue, "_DownloadQueue__start_download", AsyncMock()):
+        urls, playlist = _flat_playlist(count)
+        assert (await dq.add_entry(playlist, DownloadOptions(auto_start=False)))["status"] == "ok"
+        assert saves == {"pending.json": 1}
+        assert _stored_keys(dq.pending) == urls
+        assert notifier.added.await_count == count
+
+        saves.clear()
+        order = []
+        with patch.object(dq.queue.store, "save", side_effect=lambda data: order.append("queue")), \
+                patch.object(dq.pending.store, "save", side_effect=lambda data: order.append("pending")):
+            await dq.start_pending(urls[:1])
+        # Queue first: stopped between the two writes, the download is in
+        # both files, not in neither.
+        assert order == ["queue", "pending"]
+        await dq.start_pending(urls[1:])
+        assert saves == {"pending.json": 1, "queue.json": 1}
+        assert _stored_keys(dq.pending) == []
+        assert _stored_keys(dq.queue) == urls
+        assert notifier.updated.await_count == count
+
+        saves.clear()
+        more_urls, more = _flat_playlist(count, tag="w")
+        assert (await dq.add_entry(more, DownloadOptions(auto_start=True)))["status"] == "ok"
+        assert saves == {"queue.json": 1}
+        assert _stored_keys(dq.queue) == urls + more_urls
+
+        saves.clear()
+        await dq.cancel(more_urls)
+        assert saves == {"queue.json": 1}
+        assert _stored_keys(dq.queue) == urls
+        assert notifier.canceled.await_count == count
+
+        for url in urls:
+            download = dq.queue.get(url)
+            download.info.status = "finished"
+            dq.done.dict[url] = download
+        saves.clear()
+        await dq.clear(urls)
+        assert saves == {"completed.json": 1}
+        assert _stored_keys(dq.done) == []
+        assert notifier.cleared.await_count == count
+    dq.close()
+
+
+@pytest.mark.asyncio
+async def test_a_playlist_add_can_still_be_canceled_partway(dq_env):
+    # Cancel arrives as another request, which has to get a turn while the
+    # items are being added. The state write after each item used to give it
+    # one.
+    dq = DownloadQueue(dq_env, AsyncMock())
+    playlist_url = "https://example.com/playlist"
+    urls, playlist = _flat_playlist(300)
+    added = []
+
+    async def cancel_after_a_few():
+        while len(dq.pending.dict) < 5:
+            await asyncio.sleep(0)
+        added.append(len(dq.pending.dict))
+        dq.cancel_add()
+
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", lambda self, *a, **k: playlist):
+        canceler = asyncio.create_task(cancel_after_a_few())
+        result = await dq.add(playlist_url, DownloadOptions(auto_start=False))
+        canceler.cancel()
+
+    assert added and added[0] < 300
+    assert "Canceled" in result.get("msg", "")
+    assert len(dq.pending.dict) < 300
+    # What was added before the cancel is saved.
+    assert _stored_keys(dq.pending) == list(dq.pending.dict)
+    dq.close()
+
+
+@pytest.mark.asyncio
+async def test_restoring_saved_downloads_writes_the_queue_file_once(dq_env):
+    # A restart re-adds each saved download, and each re-add rewrote the file
+    # -- beginning with a file of the first download alone. Stopped partway
+    # through, the server had lost the downloads it had not reached yet.
+    count = 12
+    first = DownloadQueue(dq_env, AsyncMock())
+    urls, playlist = _flat_playlist(count)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", AsyncMock()):
+        await first.add_entry(playlist, DownloadOptions(auto_start=True))
+    first.close()
+
+    second = DownloadQueue(dq_env, AsyncMock())
+    # Reading the file may tidy it once; that is not part of the restore.
+    saved = second.queue.saved_items()
+    patcher, saves = _count_state_saves()
+    with patcher, patch.object(DownloadQueue, "_DownloadQueue__start_download", AsyncMock()), \
+            patch.object(second.queue, "saved_items", lambda: saved):
+        await second._DownloadQueue__import_queue()
+    assert [key for key, _download in second.queue.items()] == urls
+    assert saves == {"queue.json": 1}
+    assert _stored_keys(second.queue) == urls
+    second.close()
+
+
+@pytest.mark.asyncio
+async def test_a_single_add_is_on_disk_before_it_returns(dq_env):
+    dq = DownloadQueue(dq_env, AsyncMock())
+    url = "https://example.com/watch?v=one"
+    entry = {"_type": "video", "id": "one", "title": "One", "url": url, "webpage_url": url}
+    await dq.add_entry(entry, DownloadOptions(auto_start=False))
+    assert _stored_keys(dq.pending) == [url]
+    dq.close()

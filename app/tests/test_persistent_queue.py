@@ -415,5 +415,169 @@ class StateWriteOffEventLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(pq.exists("http://a.example"))
 
 
+class DeferredSavesTests(unittest.IsolatedAsyncioTestCase):
+    """Every put() and delete() rewrites the whole state file. An operation on
+    many downloads -- adding a playlist, clearing the completed list -- did
+    that once per download: a thousand rewrites of a file of up to a thousand
+    records. Inside deferred_saves() the changes share a write."""
+
+    def _queue(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pq = PersistentQueue("queue", os.path.join(tmp.name, "queue"))
+        self.addCleanup(pq.close)
+        return pq
+
+    def _count_saves(self, fail=lambda: False):
+        saves = []
+        orig_save = __import__("state_store").AtomicJsonStore.save
+
+        def save(store, data):
+            if fail():
+                raise OSError("simulated full disk")
+            saves.append([item["key"] for item in data["items"]])
+            return orig_save(store, data)
+
+        patcher = patch("ytdl.AtomicJsonStore.save", save)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return saves
+
+    @staticmethod
+    def _on_disk(pq):
+        with open(pq.path, encoding="utf-8") as f:
+            return [item["key"] for item in json.load(f)["items"]]
+
+    async def test_changes_inside_share_one_save_on_the_way_out(self):
+        pq = self._queue()
+        saves = self._count_saves()
+        urls = [f"http://example.com/{i}" for i in range(50)]
+
+        async with pq.deferred_saves():
+            for url in urls:
+                await pq.put(_FakeDownload(_make_info(url)))
+            await pq.delete(urls[0])
+            # Readers see each change at once; only the write waits.
+            self.assertTrue(pq.exists(urls[1]))
+            self.assertFalse(pq.exists(urls[0]))
+            self.assertEqual(saves, [])
+
+        self.assertEqual(saves, [urls[1:]])
+        self.assertEqual(self._on_disk(pq), urls[1:])
+
+        # Outside, a change is on disk before put() returns, as before.
+        await pq.put(_FakeDownload(_make_info("http://example.com/after")))
+        self.assertEqual(len(saves), 2)
+        self.assertEqual(self._on_disk(pq)[-1], "http://example.com/after")
+
+    async def test_nothing_changed_means_nothing_written(self):
+        pq = self._queue()
+        saves = self._count_saves()
+        async with pq.deferred_saves():
+            await pq.delete("http://example.com/not-there")
+        self.assertEqual(saves, [])
+
+    async def test_a_change_that_waits_still_gives_other_tasks_a_turn(self):
+        # The write was where a long run of changes let the rest of the
+        # server in. Without one, adding a 20,000-video channel held
+        # everything else up for seconds, the request to cancel it included.
+        pq = self._queue()
+        turns = 0
+
+        async def other_task():
+            nonlocal turns
+            while True:
+                await asyncio.sleep(0)
+                turns += 1
+
+        other = asyncio.create_task(other_task())
+        try:
+            async with pq.deferred_saves():
+                for i in range(50):
+                    await pq.put(_FakeDownload(_make_info(f"http://example.com/{i}")))
+                self.assertGreater(turns, 40)
+        finally:
+            other.cancel()
+
+    async def test_a_change_from_elsewhere_waits_with_the_block(self):
+        # A download finishing while a playlist is being added, say. Written
+        # on its own, it would put the block's half-made changes on disk.
+        pq = self._queue()
+        saves = self._count_saves()
+        async with pq.deferred_saves():
+            await pq.put(_FakeDownload(_make_info("http://example.com/in-block")))
+            await asyncio.create_task(pq.put(_FakeDownload(_make_info("http://example.com/elsewhere"))))
+            self.assertEqual(saves, [])
+        self.assertEqual(saves, [["http://example.com/in-block", "http://example.com/elsewhere"]])
+
+    async def test_leaving_an_inner_block_saves_without_waiting_for_the_outer(self):
+        # Blocks nest when a playlist holds playlists. What sits between the
+        # inner ones (fetching each one's cover) can be slow, and should not
+        # hold the downloads already added out of the file.
+        pq = self._queue()
+        saves = self._count_saves()
+        async with pq.deferred_saves():
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info("http://example.com/inner")))
+            self.assertEqual(len(saves), 1)
+            await pq.put(_FakeDownload(_make_info("http://example.com/outer")))
+            self.assertEqual(len(saves), 1)
+        self.assertEqual(len(saves), 2)
+
+    async def test_a_canceled_block_leaves_the_file_alone(self):
+        # The server stopping while it is still restoring the saved queue:
+        # memory then holds fewer downloads than the file, and writing it out
+        # would drop the rest.
+        pq = self._queue()
+        urls = [f"http://example.com/{i}" for i in range(3)]
+        for url in urls:
+            await pq.put(_FakeDownload(_make_info(url)))
+        restarted = PersistentQueue("queue", pq.legacy_path)
+        self.addCleanup(restarted.close)
+        saves = self._count_saves()
+
+        async def restore():
+            async with restarted.deferred_saves():
+                await restarted.put(_FakeDownload(_make_info(urls[0])))
+                await asyncio.Event().wait()
+
+        restoring = asyncio.create_task(restore())
+        await asyncio.sleep(0.01)
+        restoring.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await restoring
+        self.assertEqual(saves, [])
+        self.assertEqual(self._on_disk(restarted), urls)
+
+        # Had it been something else that was canceled, with the server
+        # running on, the next change takes the waiting ones to disk.
+        await restarted.put(_FakeDownload(_make_info(urls[1])))
+        self.assertEqual(saves, [urls[:2]])
+
+    async def test_a_failed_save_on_the_way_out_is_raised_and_retried_by_the_next(self):
+        pq = self._queue()
+        failing = [True]
+        saves = self._count_saves(fail=lambda: failing[0])
+
+        with self.assertRaises(OSError):
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info("http://example.com/kept")))
+        # Too late to take the change back: its download may have started.
+        self.assertTrue(pq.exists("http://example.com/kept"))
+
+        failing[0] = False
+        async with pq.deferred_saves():
+            pass
+        self.assertEqual(saves, [["http://example.com/kept"]])
+
+    async def test_a_failed_save_does_not_hide_the_error_that_ended_the_block(self):
+        pq = self._queue()
+        self._count_saves(fail=lambda: True)
+        with self.assertRaises(KeyError), self.assertLogs("ytdl", level="ERROR"):
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info("http://example.com/kept")))
+                raise KeyError("the block's own failure")
+
+
 if __name__ == "__main__":
     unittest.main()

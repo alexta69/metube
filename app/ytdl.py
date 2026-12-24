@@ -3,6 +3,7 @@ import shutil
 import yt_dlp
 import collections
 import collections.abc
+import contextlib
 import copy
 from collections import OrderedDict
 import time
@@ -1453,6 +1454,10 @@ class PersistentQueue:
         # without this two callers could interleave between changing self.dict
         # and persisting it, and a rollback could revert the wrong entry.
         self._lock = asyncio.Lock()
+        # For deferred_saves(): how many of its blocks are open, and whether
+        # a change made inside one has yet to be written.
+        self._deferring = 0
+        self._unsaved = False
 
     def load(self):
         for k, v in self.saved_items():
@@ -1501,6 +1506,65 @@ class PersistentQueue:
         payload = {"items": self._serialize_items()}
         await asyncio.get_running_loop().run_in_executor(
             self._store_executor, self.store.save, payload)
+        self._unsaved = False
+
+    async def _save_change(self):
+        """Write the change just made to self.dict, unless it is to wait.
+
+        Called with the lock held.
+        """
+        if self._deferring:
+            self._unsaved = True
+            # The write is where a change lets other tasks run. Keep that: a
+            # long run of changes would otherwise hold up the whole server,
+            # the request to cancel a playlist add included.
+            await asyncio.sleep(0)
+            return
+        await self._save_dict_async()
+
+    async def _save_unsaved(self):
+        async with self._lock:
+            if self._unsaved:
+                await self._save_dict_async()
+
+    @contextlib.asynccontextmanager
+    async def deferred_saves(self):
+        """Write the changes made inside the block once, when it ends.
+
+        Each write is of the whole queue, so an operation on many downloads
+        that saved after each one wrote the file once per download: a
+        1,000-video playlist was a thousand rewrites of up to a thousand
+        records. Inside the block a change is in memory at once and on disk
+        when the block ends. Blocks nest, and each saves as it ends.
+
+        Every change to this queue made while a block is open waits with the
+        block's own, so keep slow work out of one. In return, blocks on two
+        queues write in a known order: the one entered last is written first.
+
+        A change that waited is not taken back if its write fails, unlike one
+        made outside a block: by then its download may be running. The
+        failure is raised from the block, and the next write retries. A block
+        that is canceled does not write; the next change to the queue does.
+        """
+        self._deferring += 1
+        try:
+            yield
+        except asyncio.CancelledError:
+            # Most likely the server stopping. If that is partway through
+            # restoring the saved queue, memory holds fewer downloads than
+            # the file does: leave the file to the next start.
+            self._deferring -= 1
+            raise
+        except BaseException:
+            self._deferring -= 1
+            try:
+                await self._save_unsaved()
+            except Exception:
+                log.exception("PersistentQueue:%s could not save its state", self.identifier)
+            raise
+        else:
+            self._deferring -= 1
+            await self._save_unsaved()
 
     def _compact_stored_item(self, item):
         """A stored item in the current compact form, or None if it cannot be used.
@@ -1571,7 +1635,7 @@ class PersistentQueue:
             old = self.dict.get(key)
             self.dict[key] = value
             try:
-                await self._save_dict_async()
+                await self._save_change()
             except Exception:
                 if old is None:
                     del self.dict[key]
@@ -1585,7 +1649,7 @@ class PersistentQueue:
                 old = self.dict[key]
                 del self.dict[key]
                 try:
-                    await self._save_dict_async()
+                    await self._save_change()
                 except Exception:
                     self.dict[key] = old
                     raise
@@ -1633,12 +1697,15 @@ class DownloadQueue:
         log.info('Playlist add operation canceled by user')
 
     async def __import_queue(self):
-        for k, v in self.queue.saved_items():
-            await self.__import_saved(v, True)
+        # done as well: a download that can no longer be restored goes there.
+        async with self.queue.deferred_saves(), self.done.deferred_saves():
+            for k, v in self.queue.saved_items():
+                await self.__import_saved(v, True)
 
     async def __import_pending(self):
-        for k, v in self.pending.saved_items():
-            await self.__import_saved(v, False)
+        async with self.pending.deferred_saves(), self.done.deferred_saves():
+            for k, v in self.pending.saved_items():
+                await self.__import_saved(v, False)
 
     async def __import_saved(self, info, auto_start):
         # A saved download can stop being addable across a restart (its folder
@@ -2145,23 +2212,26 @@ class DownloadQueue:
             if playlist_item_limit > 0:
                 log.info(f'Item limit is set. Processing only first {playlist_item_limit} entries')
                 entries = entries[:playlist_item_limit]
-            for index, etr in enumerate(entries, start=1):
-                if _add_gen is not None and self._add_generation != _add_gen:
-                    log.info(f'Playlist add canceled after processing {len(already)} entries')
-                    return {'status': 'ok', 'msg': f'Canceled - added {len(already)} items before cancel'}
-                if etr.get('_type') == 'playlist' and etr.get('entries') is not None:
-                    # A playlist of playlists: a channel URL without a tab comes
-                    # back as one per tab (Videos, Live, Shorts). Queued as a
-                    # video, each tab became a single row that downloaded the
-                    # whole tab, and a retry of it named the folder differently
-                    # (#1111). Add its videos exactly as the tab's own URL would.
+            # One state write for the items, not one each (see deferred_saves).
+            target = self.queue if options.auto_start is True else self.pending
+            async with target.deferred_saves():
+                for index, etr in enumerate(entries, start=1):
+                    if _add_gen is not None and self._add_generation != _add_gen:
+                        log.info(f'Playlist add canceled after processing {len(already)} entries')
+                        return {'status': 'ok', 'msg': f'Canceled - added {len(already)} items before cancel'}
+                    if etr.get('_type') == 'playlist' and etr.get('entries') is not None:
+                        # A playlist of playlists: a channel URL without a tab comes
+                        # back as one per tab (Videos, Live, Shorts). Queued as a
+                        # video, each tab became a single row that downloaded the
+                        # whole tab, and a retry of it named the folder differently
+                        # (#1111). Add its videos exactly as the tab's own URL would.
+                        results.append(await self.__add_entry(etr, options, already, _add_gen))
+                        continue
+                    if "id" not in etr:
+                        etr["id"] = _entry_id(etr)
+                    etr["_type"] = "video"
+                    annotate_feed_entry(etr, entry, etype, index, total_entries)
                     results.append(await self.__add_entry(etr, options, already, _add_gen))
-                    continue
-                if "id" not in etr:
-                    etr["id"] = _entry_id(etr)
-                etr["_type"] = "video"
-                annotate_feed_entry(etr, entry, etype, index, total_entries)
-                results.append(await self.__add_entry(etr, options, already, _add_gen))
             if any(res['status'] == 'error' for res in results):
                 # Deduplicated: a folder error repeats identically for every item.
                 msgs = dict.fromkeys(res['msg'] for res in results if res['status'] == 'error' and 'msg' in res)
@@ -2310,54 +2380,59 @@ class DownloadQueue:
         return await self.__add_entry(normalized_entry, options, set(), None)
 
     async def start_pending(self, ids):
-        for id in ids:
-            if self.pending.exists(id):
-                dl = self.pending.get(id)
-                await self.pending.delete(id)
-                if getattr(dl.info, 'live_status', None) == 'is_upcoming':
-                    await self._schedule_upcoming_download(dl)
-                else:
-                    dl.info.status = 'queued'
-                    await self.queue.put(dl)
-                    # Tell the client it moved out of 'pending' now, not when a
-                    # slot frees up: with MAX_CONCURRENT_DOWNLOADS saturated the
-                    # wait is unbounded, and until this lands the row still
-                    # offers the Start button it has already outgrown.
-                    await self.notifier.updated(dl.info)
-                    bg_tasks.create_task(self.__start_download(dl), name="start_download")
-                continue
-            if self.queue.exists(id):
-                dl = self.queue.get(id)
-                if dl.info.status == 'scheduled':
-                    self._force_start_scheduled(dl)
-                continue
-            log.warning(f'requested start for non-existent download {id}')
+        # In this order the queue file is written before the pending one, so
+        # stopping between the two leaves a started download in both files
+        # rather than in neither.
+        async with self.pending.deferred_saves(), self.queue.deferred_saves():
+            for id in ids:
+                if self.pending.exists(id):
+                    dl = self.pending.get(id)
+                    await self.pending.delete(id)
+                    if getattr(dl.info, 'live_status', None) == 'is_upcoming':
+                        await self._schedule_upcoming_download(dl)
+                    else:
+                        dl.info.status = 'queued'
+                        await self.queue.put(dl)
+                        # Tell the client it moved out of 'pending' now, not when a
+                        # slot frees up: with MAX_CONCURRENT_DOWNLOADS saturated the
+                        # wait is unbounded, and until this lands the row still
+                        # offers the Start button it has already outgrown.
+                        await self.notifier.updated(dl.info)
+                        bg_tasks.create_task(self.__start_download(dl), name="start_download")
+                    continue
+                if self.queue.exists(id):
+                    dl = self.queue.get(id)
+                    if dl.info.status == 'scheduled':
+                        self._force_start_scheduled(dl)
+                    continue
+                log.warning(f'requested start for non-existent download {id}')
         return {'status': 'ok'}
 
     async def cancel(self, ids):
-        for id in ids:
-            # Track URL so an add still expanding a playlist won't re-queue it.
-            # Only while one is running: with none in flight there is nothing
-            # to protect, and the URL would linger and silently swallow the
-            # next time a subscription or an add offered it.
-            if self._adds_in_flight:
-                self._canceled_urls.add(id)
-            if self.pending.exists(id):
-                await self.pending.delete(id)
-                await self.notifier.canceled(id)
-                continue
-            if not self.queue.exists(id):
-                log.warning(f'requested cancel for non-existent download {id}')
-                continue
-            dl = self.queue.get(id)
-            if dl.info.status == 'scheduled':
-                self._unregister_scheduled(id)
-            if dl.started():
-                dl.cancel()
-            else:
-                dl.canceled = True
-                await self.queue.delete(id)
-                await self.notifier.canceled(id)
+        async with self.pending.deferred_saves(), self.queue.deferred_saves():
+            for id in ids:
+                # Track URL so an add still expanding a playlist won't re-queue it.
+                # Only while one is running: with none in flight there is nothing
+                # to protect, and the URL would linger and silently swallow the
+                # next time a subscription or an add offered it.
+                if self._adds_in_flight:
+                    self._canceled_urls.add(id)
+                if self.pending.exists(id):
+                    await self.pending.delete(id)
+                    await self.notifier.canceled(id)
+                    continue
+                if not self.queue.exists(id):
+                    log.warning(f'requested cancel for non-existent download {id}')
+                    continue
+                dl = self.queue.get(id)
+                if dl.info.status == 'scheduled':
+                    self._unregister_scheduled(id)
+                if dl.started():
+                    dl.cancel()
+                else:
+                    dl.canceled = True
+                    await self.queue.delete(id)
+                    await self.notifier.canceled(id)
         return {'status': 'ok'}
 
     async def clear(self, ids, delete_files=False):
@@ -2366,41 +2441,42 @@ class DownloadQueue:
         # 'ask' mode those paths keep the files (there's nobody to ask).
         mode = self.config.DELETE_FILE_ON_TRASHCAN
         should_delete = mode == 'true' or (mode == 'ask' and delete_files)
-        for id in ids:
-            if not self.done.exists(id):
-                log.warning(f'requested delete for non-existent download {id}')
-                continue
-            if should_delete:
-                dl = self.done.get(id)
-                dldirectory, calc_error = self.__calc_download_path(dl.info.download_type, dl.info.folder)
-                if calc_error is not None or not dldirectory:
-                    log.warning(f'deleting files for download {id} skipped: could not resolve download directory')
-                else:
-                    # Remove the primary output plus any per-chapter / per-subtitle
-                    # outputs. Each filename is relative to the download directory.
-                    rel_names = []
-                    if getattr(dl.info, 'filename', None):
-                        rel_names.append(dl.info.filename)
-                    for extra in (getattr(dl.info, 'chapter_files', None) or []):
-                        if isinstance(extra, dict) and extra.get('filename'):
-                            rel_names.append(extra['filename'])
-                    for extra in (getattr(dl.info, 'subtitle_files', None) or []):
-                        if isinstance(extra, dict) and extra.get('filename'):
-                            rel_names.append(extra['filename'])
-                    real_base_directory = os.path.realpath(dldirectory)
-                    for rel_name in rel_names:
-                        full_path = os.path.realpath(os.path.join(dldirectory, rel_name))
-                        if not _is_within_directory(real_base_directory, full_path):
-                            log.warning(f'skipping deletion of "{rel_name}" for download {id}: resolves outside the download directory')
-                            continue
-                        try:
-                            os.remove(full_path)
-                        except FileNotFoundError:
-                            pass
-                        except OSError as e:
-                            log.warning(f'deleting file "{rel_name}" for download {id} failed with error message {e!r}')
-            await self.done.delete(id)
-            await self.notifier.cleared(id)
+        async with self.done.deferred_saves():
+            for id in ids:
+                if not self.done.exists(id):
+                    log.warning(f'requested delete for non-existent download {id}')
+                    continue
+                if should_delete:
+                    dl = self.done.get(id)
+                    dldirectory, calc_error = self.__calc_download_path(dl.info.download_type, dl.info.folder)
+                    if calc_error is not None or not dldirectory:
+                        log.warning(f'deleting files for download {id} skipped: could not resolve download directory')
+                    else:
+                        # Remove the primary output plus any per-chapter / per-subtitle
+                        # outputs. Each filename is relative to the download directory.
+                        rel_names = []
+                        if getattr(dl.info, 'filename', None):
+                            rel_names.append(dl.info.filename)
+                        for extra in (getattr(dl.info, 'chapter_files', None) or []):
+                            if isinstance(extra, dict) and extra.get('filename'):
+                                rel_names.append(extra['filename'])
+                        for extra in (getattr(dl.info, 'subtitle_files', None) or []):
+                            if isinstance(extra, dict) and extra.get('filename'):
+                                rel_names.append(extra['filename'])
+                        real_base_directory = os.path.realpath(dldirectory)
+                        for rel_name in rel_names:
+                            full_path = os.path.realpath(os.path.join(dldirectory, rel_name))
+                            if not _is_within_directory(real_base_directory, full_path):
+                                log.warning(f'skipping deletion of "{rel_name}" for download {id}: resolves outside the download directory')
+                                continue
+                            try:
+                                os.remove(full_path)
+                            except FileNotFoundError:
+                                pass
+                            except OSError as e:
+                                log.warning(f'deleting file "{rel_name}" for download {id} failed with error message {e!r}')
+                await self.done.delete(id)
+                await self.notifier.cleared(id)
         return {'status': 'ok'}
 
     def get(self):
