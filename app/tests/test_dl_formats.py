@@ -55,9 +55,36 @@ class DlFormatsTests(unittest.TestCase):
         self.assertNotIn("height<=", get_format("video", "auto", "any", "best"))
         self.assertNotIn("height<=", get_format("video", "auto", "any", "worst"))
 
+    def test_hevc_is_recognised_however_the_site_names_it(self):
+        # Manifests name HEVC by its sample entry, "hvc1.1.6.L120.90" or
+        # "hev1...", far more often than "hevc". The filter knew only "hevc"
+        # and "h265", so choosing H.265 (or the iOS format, which prefers it)
+        # skipped the HEVC stream and fell back to the best of any codec.
+        import yt_dlp
+
+        def pick(selector, formats):
+            ydl = yt_dlp.YoutubeDL({"quiet": True})
+            ctx = {"formats": formats, "incomplete_formats": False, "has_merged_format": False}
+            return [f["format_id"] for f in ydl.build_format_selector(selector)(ctx)]
+
+        def video(format_id, vcodec, height):
+            return {"format_id": format_id, "ext": "mp4", "vcodec": vcodec, "acodec": "none",
+                    "height": height, "url": f"https://example.com/{format_id}", "protocol": "https"}
+
+        audio = {"format_id": "audio", "ext": "m4a", "vcodec": "none", "acodec": "mp4a.40.2",
+                 "url": "https://example.com/audio", "protocol": "https"}
+        for name in ("hvc1.1.6.L120.90", "hev1.1.6.L120.90", "hevc", "h265"):
+            # Listed worst to best, as yt-dlp sorts them: AV1 is the best here.
+            formats = [audio, video("hevc", name, 1080), video("av1", "av01.0.12M.08", 2160)]
+            for codec, fmt in (("h265", "any"), ("h265", "mp4"), ("auto", "ios")):
+                with self.subTest(vcodec=name, codec=codec, format=fmt):
+                    self.assertEqual(pick(get_format("video", codec, fmt, "best"), formats), ["hevc+audio"])
+            # Asking for another codec must not match it.
+            self.assertEqual(pick(get_format("video", "h264", "any", "best"), formats), ["av1+audio"])
+
     def test_video_codec_filters(self):
         self.assertIn("h264", get_format("video", "h264", "any", "best"))
-        self.assertIn("hevc", get_format("video", "h265", "any", "best"))
+        self.assertIn("he?vc?", get_format("video", "h265", "any", "best"))
         self.assertIn("av0?1", get_format("video", "av1", "any", "best"))
         self.assertIn("vp0?9", get_format("video", "vp9", "any", "best"))
 
@@ -67,7 +94,8 @@ class DlFormatsTests(unittest.TestCase):
 
     def test_video_ios_selector_contains_avc_pattern(self):
         s = get_format("video", "auto", "ios", "best")
-        self.assertIn("h26[45]", s)
+        self.assertIn("avc", s)
+        self.assertIn("he?vc?", s)
 
     def test_get_opts_deepcopy_does_not_mutate_input(self):
         base = {"postprocessors": [{"key": "Existing"}]}

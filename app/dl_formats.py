@@ -45,10 +45,15 @@ def merge_ytdl_option_layers(presets, overrides, presets_config, *, allow_overri
         merged.update(overrides or {})
     return merged
 
+# How sites name HEVC in a format's vcodec: "hevc" and "h265", but mostly the
+# sample entry of the stream, "hvc1.1.6.L120.90" or "hev1...". The pattern is
+# the one yt-dlp's own format sorting recognises the codec by.
+_HEVC = "[hx]265|he?vc?"
+
 # Every codec in the catalog other than "auto" needs an entry here.
 CODEC_FILTER_MAP = {
     'h264': "[vcodec~='^(h264|avc)']",
-    'h265': "[vcodec~='^(h265|hevc)']",
+    'h265': f"[vcodec~='^({_HEVC})']",
     'av1':  "[vcodec~='^av0?1']",
     'vp9':  "[vcodec~='^vp0?9']",
 }
@@ -116,7 +121,9 @@ def get_format(download_type: str, codec: str, format: str, quality: str) -> str
         codec_filter = CODEC_FILTER_MAP.get(codec, "")
 
         if format == "ios":
-            return f"bestvideo[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio[acodec=aac]/bestvideo[vcodec~='^((he|a)vc|h26[45])']{vres}+bestaudio{afmt}/bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
+            # What Apple devices play natively: H.264 or HEVC.
+            apple = f"[vcodec~='^(h264|avc|{_HEVC})']"
+            return f"bestvideo{apple}{vres}+bestaudio[acodec=aac]/bestvideo{apple}{vres}+bestaudio{afmt}/bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
 
         if codec_filter:
             return f"bestvideo{codec_filter}{vcombo}+bestaudio{afmt}/bestvideo{vcombo}+bestaudio{afmt}/best{vcombo}"
