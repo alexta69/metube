@@ -276,10 +276,6 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
     this.saveSelection(this.downloadType);
   }
 
-  showAdvanced() {
-    return this.downloads.configuration['CUSTOM_DIRS'];
-  }
-
   allowYtdlOptionsOverrides() {
     return this.downloads.configuration['ALLOW_YTDL_OPTIONS_OVERRIDES'] === true;
   }
@@ -730,7 +726,9 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
       codec: overrides.codec ?? this.codec,
       quality: overrides.quality ?? this.quality,
       format: overrides.format ?? this.format,
-      folder: overrides.folder ?? this.folder,
+      // Without CUSTOM_DIRS there is no folder field, and the server refuses
+      // a download that names a folder.
+      folder: this.downloads.configuration['CUSTOM_DIRS'] ? (overrides.folder ?? this.folder) : '',
       customNamePrefix: overrides.customNamePrefix ?? this.customNamePrefix,
       playlistItemLimit: overrides.playlistItemLimit ?? this.playlistItemLimit,
       autoStart: overrides.autoStart ?? this.autoStart,

@@ -1057,6 +1057,30 @@ describe('App', () => {
     }
   });
 
+  it('offers a download folder only when the server allows one', () => {
+    // With CUSTOM_DIRS off the server refuses any download that names a
+    // folder. The field was hidden then, until a reorganisation of the form
+    // left it always shown.
+    const folderField = (fixture: { nativeElement: HTMLElement }) =>
+      fixture.nativeElement.querySelector('input[name="folder"]');
+
+    const allowed = TestBed.createComponent(App);
+    allowed.detectChanges();
+    expect(folderField(allowed)).not.toBeNull();
+    expect(allowed.componentInstance['buildAddPayload']({ folder: 'Music' }).folder).toBe('Music');
+
+    downloads.configuration = { ...downloads.configuration, CUSTOM_DIRS: false };
+    const refused = TestBed.createComponent(App);
+    refused.detectChanges();
+    expect(folderField(refused)).toBeNull();
+    expect(refused.nativeElement.querySelector('input[name="customNamePrefix"]')).not.toBeNull();
+
+    // Nor is one sent that was typed before the server's setting changed.
+    const app = refused.componentInstance;
+    app.folder = 'Music';
+    expect(app['buildAddPayload']().folder).toBe('');
+  });
+
   it('retries a failed download by its server-side queue id', () => {
     const fixture = TestBed.createComponent(App);
     const app = child(fixture, CompletedSectionComponent);
