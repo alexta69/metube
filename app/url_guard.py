@@ -14,6 +14,9 @@ This module provides two layers:
   metadata — for any backend that resolves through Python's socket module.
   ``socket_guard_scope`` applies it to one thread of the main process.
 
+ffmpeg makes connections of its own, which ``ffmpeg_guard`` puts behind the same
+guard.
+
 Known limitations — network isolation (e.g. Docker) remains the backstop for
 all of these:
 
@@ -25,7 +28,10 @@ all of these:
   each of those runs under ``socket_guard_scope``, the same guard applied to the
   calling thread only.
 * Native resolvers (curl_cffi/libcurl via ``--impersonate``) resolve outside
-  Python's socket module and bypass the connect-time guard entirely.
+  Python's socket module and bypass the connect-time guard entirely. So does
+  an ``external_downloader`` the operator configures, such as aria2c.
+* ffmpeg connects directly to ``rtmp`` and ``ftp`` media URLs. Their host is
+  checked just before, but a rebinding hostname can change in between.
 * When a proxy carries the fetch and resolves hostnames itself (an HTTP proxy,
   ``socks5h``, ``socks4a``, or the plain ``socks5`` yt-dlp rewrites to
   ``socks5h``), ``validate_url`` cannot check where a *hostname* leads: the
@@ -317,6 +323,32 @@ def _scoped_getaddrinfo(host, *args, **kwargs):
     return _guarded_getaddrinfo(host, *args, **kwargs)
 
 
+def active_endpoints() -> set | None:
+    """The internal endpoints the guard on this thread allows, or ``None`` when
+    no guard is in force."""
+    endpoints = getattr(_thread_guard, 'endpoints', None)
+    if endpoints is not None:
+        return endpoints
+    return _allowed_endpoints if socket.getaddrinfo is _guarded_getaddrinfo else None
+
+
+@contextlib.contextmanager
+def guard_thread(endpoints: set):
+    """Guard the calling thread while the block runs, allowing only *endpoints*
+    among internal addresses."""
+    # Installed once and left in place: outside a scope it only passes through.
+    # A process that already has the full guard keeps it; that one reads the
+    # scope's endpoints too.
+    if socket.getaddrinfo is _real_getaddrinfo:
+        socket.getaddrinfo = _scoped_getaddrinfo
+    previous = getattr(_thread_guard, 'endpoints', None)
+    _thread_guard.endpoints = endpoints
+    try:
+        yield
+    finally:
+        _thread_guard.endpoints = previous
+
+
 def _guard_endpoints(proxy_urls, service_urls) -> tuple[set, set]:
     proxy_endpoints = _collect_proxy_endpoints(proxy_urls)
     return proxy_endpoints, _endpoints(service_urls) - proxy_endpoints
@@ -378,17 +410,8 @@ def socket_guard_scope(allow_private: bool = False, proxy_urls=(), service_urls=
         yield
         return
     proxy_endpoints, service_endpoints = _guard_endpoints(proxy_urls, service_urls)
-    # Installed once and left in place: outside a scope it only passes through.
-    # A process that already has the full guard keeps it; that one reads the
-    # scope's endpoints too.
-    if socket.getaddrinfo is _real_getaddrinfo:
-        socket.getaddrinfo = _scoped_getaddrinfo
-    previous = getattr(_thread_guard, 'endpoints', None)
-    _thread_guard.endpoints = proxy_endpoints | service_endpoints
-    try:
+    with guard_thread(proxy_endpoints | service_endpoints):
         yield
-    finally:
-        _thread_guard.endpoints = previous
 
 
 def validate_url(url: str, allow_private: bool = False, proxies: dict | None = None) -> str | None:

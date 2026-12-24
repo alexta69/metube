@@ -33,6 +33,7 @@ from subscriptions import (
     is_channel_extraction, unexpected_ytdl_error,
 )
 from url_guard import validate_url, install_socket_guard, download_proxies
+import ffmpeg_guard  # noqa: F401 -- importing it puts ffmpeg's connections behind the guard
 from urllib.parse import urlsplit
 
 log = logging.getLogger('ytdl')
