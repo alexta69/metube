@@ -83,6 +83,9 @@ RUN BGUTIL_TAG="$(curl -Ls -o /dev/null -w '%{url_effective}' https://github.com
     rm /tmp/bgutil-ytdlp-pot-provider-rs.zip
 
 COPY app ./app
+# /app stays root's (see docker-entrypoint.sh), so the user MeTube runs as can
+# no longer save the compiled modules at first start: compile them here.
+RUN python3 -m compileall -q -x '/tests/' app
 COPY --from=builder /metube/dist/metube ./ui/dist/metube
 
 ENV PUID=1000

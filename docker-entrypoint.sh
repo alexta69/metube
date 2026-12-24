@@ -40,6 +40,33 @@ run_supervised() {
     done
 }
 
+# chown -R each of the given directories, once. By default three of the four
+# are the same directory and the fourth is inside it; given to one chown -R as
+# they are, the whole library was walked three times at every start.
+chown_dirs() {
+    owner=$1
+    shift
+    position=0
+    for dir in "$@"; do
+        position=$((position + 1))
+        covered=false
+        other_position=0
+        for other in "$@"; do
+            other_position=$((other_position + 1))
+            # Named earlier in the list, or inside another of the directories.
+            if [ "$other_position" -lt "$position" ] && [ "$other" = "$dir" ]; then
+                covered=true
+            fi
+            case "$dir" in
+                "$other"/*) covered=true ;;
+            esac
+        done
+        if [ "$covered" = false ]; then
+            chown -R "$owner" "$dir"
+        fi
+    done
+}
+
 nightly_enabled() {
     [ -n "${YTDL_NIGHTLY_UPDATE_TIME}" ]
 }
@@ -57,7 +84,10 @@ if [ $(id -u) -eq 0 ] && [ $(id -g) -eq 0 ]; then
     fi
     if [ "${CHOWN_DIRS:-true}" != "false" ]; then
         echo "Changing ownership of download and state directories to ${PUID}:${PGID}"
-        chown -R "${PUID}":"${PGID}" /app "${DOWNLOAD_DIR}" "${AUDIO_DOWNLOAD_DIR}" "${STATE_DIR}" "${TEMP_DIR}"
+        # Not /app: it holds MeTube's code and this script, which runs as root.
+        # Owned by the user MeTube runs as, anything able to write a file as
+        # that user could have root run its code. MeTube only reads it.
+        chown_dirs "${PUID}":"${PGID}" "${DOWNLOAD_DIR}" "${AUDIO_DOWNLOAD_DIR}" "${STATE_DIR}" "${TEMP_DIR}"
     fi
     if nightly_enabled; then
         echo "YTDL_NIGHTLY_UPDATE_TIME is set to ${YTDL_NIGHTLY_UPDATE_TIME}; upgrading yt-dlp on startup"
