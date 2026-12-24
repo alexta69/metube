@@ -1045,17 +1045,43 @@ describe('App', () => {
     expect(downloads.retryCalls).toEqual([download.url]);
   });
 
-  it('blocks subscribe with invalid title regex', () => {
+  // The filter is a Python regex, matched on the server. A browser-side
+  // RegExp check refused patterns Python accepts, among them the (?i) the
+  // form's own help recommends, so only the server judges the pattern.
+  it('leaves judging the title filter to the server', () => {
     const toasts = TestBed.inject(ToastService);
     const errorSpy = vi.spyOn(toasts, 'error').mockImplementation(() => undefined);
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
+    for (const pattern of ['(?i)episode', '(?P<n>\\d+)', 'a++']) {
+      app.addUrl = 'https://example.com/channel';
+      app.titleRegex = pattern;
+      app.addSubscription();
+    }
+    expect(subs.subscribeCalls.map((call) => (call as { titleRegex: string }).titleRegex)).toEqual([
+      '(?i)episode',
+      '(?P<n>\\d+)',
+      'a++',
+    ]);
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it('shows the server error for a title filter it refuses and keeps the form', () => {
+    const toasts = TestBed.inject(ToastService);
+    const errorSpy = vi.spyOn(toasts, 'error').mockImplementation(() => undefined);
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
+    const refusal = 'Invalid title_regex: unterminated character set at position 0';
+    vi.spyOn(subs, 'subscribe').mockReturnValue(of({ status: 'error', msg: refusal }) as never);
     app.addUrl = 'https://example.com/channel';
     app.titleRegex = '[';
     app.addSubscription();
-    expect(subs.subscribeCalls.length).toBe(0);
-    expect(errorSpy).toHaveBeenCalledWith('Invalid subscription title filter (regex)');
+    expect(errorSpy).toHaveBeenCalledWith(refusal);
+    expect(app.addUrl).toBe('https://example.com/channel');
+    expect(app.titleRegex).toBe('[');
     errorSpy.mockRestore();
   });
 

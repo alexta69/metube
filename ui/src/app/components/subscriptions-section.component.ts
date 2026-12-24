@@ -137,15 +137,9 @@ export class SubscriptionsSectionComponent {
   }
 
   saveTitleRegex(id: string) {
+    // Not checked here: it is a Python regex, and a browser RegExp refuses
+    // patterns Python accepts, (?i) among them. The server judges it.
     const raw = (this.titleRegexEditDraft || '').trim();
-    if (raw) {
-      try {
-        void RegExp(raw);
-      } catch {
-        this.toasts.error('Invalid subscription title filter (regex)');
-        return;
-      }
-    }
     this.subscriptionsSvc.update(id, { title_regex: raw }).subscribe((res) => {
       const error = actionError(res);
       if (error) {

@@ -408,15 +408,10 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
       this.toasts.error('Please enter a URL');
       return;
     }
+    // Not checked here: it is a Python regex, and a browser RegExp refuses
+    // patterns Python accepts, (?i) among them. The server judges it and its
+    // error is shown below.
     const tr = (this.titleRegex || '').trim();
-    if (tr) {
-      try {
-        void RegExp(tr);
-      } catch {
-        this.toasts.error('Invalid subscription title filter (regex)');
-        return;
-      }
-    }
     if (payload.splitByChapters && !payload.chapterTemplate.includes('%(section_number)')) {
       this.toasts.error('Chapter template must include %(section_number)');
       return;

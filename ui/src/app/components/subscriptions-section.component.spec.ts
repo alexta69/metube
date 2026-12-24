@@ -116,6 +116,35 @@ describe('SubscriptionsSectionComponent', () => {
     expect(errorSpy).toHaveBeenCalledWith('Subscription name must not be empty');
   });
 
+  // The filter is a Python regex, matched on the server. A browser-side
+  // RegExp check refused patterns Python accepts, among them (?i).
+  it('leaves judging an edited title filter to the server', () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
+    const section = create().componentInstance;
+
+    section.beginEditTitleRegex('sub1', '');
+    section.titleRegexEditDraft = ' (?i)episode ';
+    section.saveTitleRegex('sub1');
+
+    expect(subs.updateCalls).toEqual([['sub1', { title_regex: '(?i)episode' }]]);
+    expect(section.editingTitleRegexId).toBeNull();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows the server error for a title filter it refuses and keeps the editor open', () => {
+    const errorSpy = vi.spyOn(TestBed.inject(ToastService), 'error').mockImplementation(() => undefined);
+    const refusal = 'Invalid title_regex: unterminated character set at position 0';
+    vi.spyOn(subs, 'update').mockReturnValue(of({ status: 'error', msg: refusal }) as never);
+    const section = create().componentInstance;
+
+    section.beginEditTitleRegex('sub1', '');
+    section.titleRegexEditDraft = '[';
+    section.saveTitleRegex('sub1');
+
+    expect(errorSpy).toHaveBeenCalledWith(refusal);
+    expect(section.editingTitleRegexId).toBe('sub1');
+  });
+
   it('drops selections of subscriptions that are gone', () => {
     subs.subscriptions.set('a', row('a'));
     subs.subscriptions.set('b', row('b'));
