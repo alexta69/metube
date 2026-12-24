@@ -719,9 +719,14 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
 
   private buildAddPayload(overrides: Partial<AddDownloadPayload> = {}): AddDownloadPayload {
     const allowYtdlOptionsOverrides = this.allowYtdlOptionsOverrides();
+    const downloadType = overrides.downloadType ?? this.downloadType;
+    // The clip fields are shown for these types only, and keep what was typed
+    // in them while another type is selected. The server refuses clip times
+    // sent with any other type.
+    const takesClip = downloadType === 'video' || downloadType === 'audio';
     return {
       url: overrides.url ?? this.addUrl,
-      downloadType: overrides.downloadType ?? this.downloadType,
+      downloadType,
       codec: overrides.codec ?? this.codec,
       quality: overrides.quality ?? this.quality,
       format: overrides.format ?? this.format,
@@ -739,8 +744,8 @@ export class App implements AfterViewInit, OnInit, OnDestroy {
       ytdlOptionsOverrides: allowYtdlOptionsOverrides
         ? (overrides.ytdlOptionsOverrides ?? this.ytdlOptionsOverrides)
         : '',
-      clipStart: overrides.clipStart ?? this.clipStart,
-      clipEnd: overrides.clipEnd ?? this.clipEnd,
+      clipStart: takesClip ? (overrides.clipStart ?? this.clipStart) : '',
+      clipEnd: takesClip ? (overrides.clipEnd ?? this.clipEnd) : '',
       videoPassword: overrides.videoPassword ?? this.videoPassword,
     };
   }

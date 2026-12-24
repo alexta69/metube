@@ -1019,6 +1019,44 @@ describe('App', () => {
     expect(payload.clipEnd).toBe('1:20');
   });
 
+  it('sends no clip times for a type that has no clip fields', () => {
+    // The clip fields are shown for Video and Audio only, and what was typed
+    // in them is remembered. Sent with a Captions or Thumbnail download, the
+    // server refused it (400), with nothing on screen to clear.
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
+    const add = vi.spyOn(downloads, 'add');
+    app.addUrl = 'https://example.com/v';
+    app.clipStart = '0:10';
+    app.clipEnd = '1:20';
+
+    for (const type of ['captions', 'thumbnail']) {
+      app.downloadType = type;
+      app.addDownload();
+      const sent = add.mock.lastCall?.[0] as Record<string, unknown>;
+      expect(sent['downloadType']).toBe(type);
+      expect(sent['clipStart']).toBe('');
+      expect(sent['clipEnd']).toBe('');
+      app.addUrl = 'https://example.com/v';
+    }
+    app.addSubscription();
+    const subscribed = subs.subscribeCalls[0] as Record<string, unknown>;
+    expect(subscribed['clipStart']).toBe('');
+    expect(subscribed['clipEnd']).toBe('');
+
+    // Still there for the types that take them.
+    expect(app.clipStart).toBe('0:10');
+    for (const type of ['video', 'audio']) {
+      app.downloadType = type;
+      app.addDownload();
+      const sent = add.mock.lastCall?.[0] as Record<string, unknown>;
+      expect(sent['clipStart']).toBe('0:10');
+      expect(sent['clipEnd']).toBe('1:20');
+      app.addUrl = 'https://example.com/v';
+    }
+  });
+
   it('retries a failed download by its server-side queue id', () => {
     const fixture = TestBed.createComponent(App);
     const app = child(fixture, CompletedSectionComponent);
