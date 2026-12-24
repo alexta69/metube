@@ -457,6 +457,33 @@ def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str,
     return template
 
 
+# The postprocessors yt-dlp's CLI runs after ModifyChapters (the order is in
+# get_postprocessors, yt_dlp/__init__.py). ModifyChapters removes segments by
+# rebuilding the file, which carries over neither tags nor chapter marks, and
+# fails on some containers once a cover is embedded -- so whatever writes
+# those has to come after it.
+_RUN_AFTER_MODIFY_CHAPTERS = frozenset({
+    'FFmpegMetadata', 'EmbedThumbnail', 'FFmpegSplitChapters', 'XAttrMetadata',
+})
+
+
+def _insert_modify_chapters(postprocessors: list, modify_chapters: dict) -> None:
+    """Put ModifyChapters into *postprocessors* where yt-dlp's CLI would run it.
+
+    yt-dlp runs the postprocessors of a stage in list order. The list holds
+    MeTube's own (dl_formats) followed by any from YTDL_OPTIONS, so the place
+    is before the first one, from either, that has to follow the cut; or last
+    if none does, after conversions and subtitle embedding as in the CLI.
+    """
+    for index, postprocessor in enumerate(postprocessors):
+        if (isinstance(postprocessor, dict)
+                and postprocessor.get('key') in _RUN_AFTER_MODIFY_CHAPTERS
+                and postprocessor.get('when', 'post_process') == 'post_process'):
+            postprocessors.insert(index, modify_chapters)
+            return
+    postprocessors.append(modify_chapters)
+
+
 def _join_prefix(prefix: str, name: str) -> str:
     """*prefix* before *name*, with a '.' between them unless the prefix already
     ends in a separator: "Show - " gives "Show - Title", not "Show - .Title" (#994)."""
@@ -1134,20 +1161,19 @@ class Download:
 
             # SponsorBlock: mark sponsor segments and cut them out, the same
             # postprocessor pair the CLI's --sponsorblock-remove sponsor builds.
-            # This has to stay above the chapter-splitting block: yt-dlp runs
-            # same-stage postprocessors in list order, and ModifyChapters must
-            # rewrite the chapter list before FFmpegSplitChapters cuts the file
-            # up, or the chapter files keep the sponsor segments and the
-            # removal desyncs the remaining chapter timings.
+            # This has to stay above the chapter-splitting block, which appends
+            # FFmpegSplitChapters: ModifyChapters must have rewritten the
+            # chapter list before the file is cut up.
             if getattr(self.info, 'sponsorblock', False):
                 if 'postprocessors' not in ytdl_params:
                     ytdl_params['postprocessors'] = []
+                # Runs in its own stage, so its place in the list is free.
                 ytdl_params['postprocessors'].append({
                     'key': 'SponsorBlock',
                     'categories': ['sponsor'],
                     'when': 'after_filter',
                 })
-                ytdl_params['postprocessors'].append({
+                _insert_modify_chapters(ytdl_params['postprocessors'], {
                     'key': 'ModifyChapters',
                     'remove_sponsor_segments': ['sponsor'],
                     'force_keyframes': False,

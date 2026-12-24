@@ -606,6 +606,111 @@ async def test_retry_keeps_overrides_while_still_allowed(dq_env):
     assert dq.queue.get(url).info.ytdl_options_overrides == {"writesubtitles": True}
 
 
+async def _postprocessors_built(dq_env, options, ytdl_options=None):
+    """The postprocessor list a download with *options* hands to yt-dlp."""
+    dq_env.YTDL_OPTIONS = ytdl_options or {}
+    url = "https://example.com/watch?v=1"
+    entry = {"_type": "video", "id": "vid1", "title": "Test Video", "url": url, "webpage_url": url}
+    dq = DownloadQueue(dq_env, AsyncMock())
+    await dq.add_entry(entry, options.replace(auto_start=False))
+    download = dq.pending.get(url)
+    built = {}
+
+    class FakeYoutubeDL:
+        def download(self, urls):
+            return 0
+
+    def make_youtube_dl(params):
+        built.update(params)
+        return FakeYoutubeDL()
+
+    with patch.object(download, "_make_youtube_dl", side_effect=make_youtube_dl), \
+            patch("ytdl.install_socket_guard"):
+        _run_in_process(download)
+    dq.close()
+    return built.get("postprocessors", [])
+
+
+def _order_by_stage(postprocessors):
+    """Each stage's postprocessor keys in the order yt-dlp will run them."""
+    stages = {}
+    for pp in postprocessors:
+        stages.setdefault(pp.get("when", "post_process"), []).append(pp["key"])
+    return stages
+
+
+_CHAPTER_TEMPLATE = "%(title)s - %(section_number)02d - %(section_title)s.%(ext)s"
+_CLI_COVER = ["--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("options, cli_args", [
+    (DownloadOptions(download_type="audio", format="mp3", audio_tags="with_cover"),
+     ["-x", "--audio-format", "mp3", *_CLI_COVER]),
+    (DownloadOptions(download_type="audio", format="m4a", audio_tags="with_cover"),
+     ["-x", "--audio-format", "m4a", *_CLI_COVER]),
+    (DownloadOptions(download_type="audio", format="opus", audio_tags="no_cover"),
+     ["-x", "--audio-format", "opus", "--embed-metadata"]),
+    (DownloadOptions(download_type="audio", format="flac", audio_tags="none"),
+     ["-x", "--audio-format", "flac"]),
+    (DownloadOptions(download_type="audio", format="mp3", audio_tags="with_cover",
+                     split_by_chapters=True, chapter_template=_CHAPTER_TEMPLATE),
+     ["-x", "--audio-format", "mp3", *_CLI_COVER, "--split-chapters"]),
+    (DownloadOptions(), []),
+    (DownloadOptions(split_by_chapters=True, chapter_template=_CHAPTER_TEMPLATE), ["--split-chapters"]),
+])
+async def test_sponsorblock_runs_where_the_yt_dlp_cli_runs_it(dq_env, options, cli_args):
+    # yt-dlp runs a stage's postprocessors in list order, and ModifyChapters
+    # cuts the file by rebuilding it. Run after FFmpegMetadata and
+    # EmbedThumbnail, as it was, the cut dropped the tags they had written
+    # (mp3, m4a), kept the chapter marks of the uncut file out of the result,
+    # and with an embedded cover failed the download outright (m4a, opus).
+    # The CLI is the reference for the order, so compare against what it
+    # builds for the same request.
+    cli = yt_dlp.parse_options(
+        ["--ignore-config", *cli_args, "--sponsorblock-remove", "sponsor", "https://example.com/watch?v=1"]
+    ).ydl_opts["postprocessors"]
+
+    expected = _order_by_stage(cli)
+    # FFmpegConcat, which the CLI registers for every run in case the URL is
+    # a multi_video playlist. Not part of how one file is processed.
+    assert expected.pop("playlist") == ["FFmpegConcat"]
+
+    built = await _postprocessors_built(dq_env, options.replace(sponsorblock=True))
+
+    assert _order_by_stage(built) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user_keys, expected", [
+    # Postprocessors from YTDL_OPTIONS run after MeTube's own. Writers of
+    # tags, covers and chapter marks among them must still follow the cut.
+    (["FFmpegMetadata", "EmbedThumbnail"], ["ModifyChapters", "FFmpegMetadata", "EmbedThumbnail"]),
+    # ...while subtitles must be in the container before it, as in the CLI.
+    (["FFmpegEmbedSubtitle", "FFmpegMetadata"], ["FFmpegEmbedSubtitle", "ModifyChapters", "FFmpegMetadata"]),
+    (["FFmpegVideoConvertor"], ["FFmpegVideoConvertor", "ModifyChapters"]),
+])
+async def test_sponsorblock_cut_precedes_tag_writers_from_ytdl_options(dq_env, user_keys, expected):
+    user = [{"key": key} for key in user_keys]
+
+    built = await _postprocessors_built(dq_env, DownloadOptions(sponsorblock=True), {"postprocessors": user})
+
+    assert _order_by_stage(built)["post_process"] == expected
+    # A postprocessor of another stage is no anchor: it does not run here.
+    staged = [{"key": "FFmpegMetadata", "when": "pre_process"}, {"key": "FFmpegVideoConvertor"}]
+    built = await _postprocessors_built(dq_env, DownloadOptions(sponsorblock=True), {"postprocessors": staged})
+    assert _order_by_stage(built)["post_process"] == ["FFmpegVideoConvertor", "ModifyChapters"]
+
+
+@pytest.mark.asyncio
+async def test_no_sponsorblock_postprocessors_unless_asked(dq_env):
+    built = await _postprocessors_built(dq_env, DownloadOptions(download_type="audio", format="mp3"))
+
+    keys = [pp["key"] for pp in built]
+    assert "SponsorBlock" not in keys and "ModifyChapters" not in keys
+    assert keys.index("FFmpegExtractAudio") < keys.index("FFmpegMetadata") < keys.index("EmbedThumbnail")
+
+
 @pytest.mark.asyncio
 async def test_retry_carries_the_sponsorblock_flag(dq_env):
     notifier = AsyncMock()
