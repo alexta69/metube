@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shelve
 import tempfile
 import time
 import unittest
@@ -60,11 +59,6 @@ class _Notifier:
         return None
 
 
-def _create_legacy_shelf(path: str, record) -> None:
-    with shelve.open(path, "c") as shelf:
-        shelf["sub-1"] = record
-
-
 class SubscriberOnlyHelperTests(unittest.TestCase):
     def test_is_subscriber_only_detects_availability(self):
         self.assertTrue(_is_subscriber_only_entry({"availability": "subscriber_only"}))
@@ -80,48 +74,15 @@ class SubscriberOnlyHelperTests(unittest.TestCase):
 
 
 class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
-    def test_load_imports_legacy_subscription_shelf(self):
+    def test_invalid_json_is_quarantined(self):
         with tempfile.TemporaryDirectory() as tmp:
-            legacy_path = os.path.join(tmp, "subscriptions")
             json_path = os.path.join(tmp, "subscriptions.json")
-            _create_legacy_shelf(
-                legacy_path,
-                {
-                    "id": "sub-1",
-                    "name": "Channel",
-                    "url": "https://example.com/channel",
-                    "timestamp": 1.0,
-                },
-            )
-
-            mgr = SubscriptionManager(_Config(tmp), _Queue(), _Notifier())
-
-            self.assertEqual(len(mgr.list_all()), 1)
-            self.assertTrue(os.path.exists(json_path))
-            with open(json_path, encoding="utf-8") as f:
-                payload = json.load(f)
-            self.assertEqual(payload["schema_version"], 2)
-            self.assertNotIn("timestamp", payload["items"][0])
-
-    def test_invalid_json_is_quarantined_and_legacy_is_imported(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            legacy_path = os.path.join(tmp, "subscriptions")
-            json_path = os.path.join(tmp, "subscriptions.json")
-            _create_legacy_shelf(
-                legacy_path,
-                {
-                    "id": "sub-1",
-                    "name": "Channel",
-                    "url": "https://example.com/channel",
-                    "timestamp": 1.0,
-                },
-            )
             with open(json_path, "w", encoding="utf-8") as f:
                 f.write("{not valid json")
 
             mgr = SubscriptionManager(_Config(tmp), _Queue(), _Notifier())
 
-            self.assertEqual(len(mgr.list_all()), 1)
+            self.assertEqual(mgr.list_all(), [])
             self.assertTrue(
                 any(name.startswith("subscriptions.json.invalid.") for name in os.listdir(tmp))
             )

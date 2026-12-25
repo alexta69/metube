@@ -20,7 +20,7 @@ import yt_dlp.networking.impersonate
 import bg_tasks
 from dl_formats import merge_ytdl_option_layers
 from download_options import DownloadOptions
-from state_store import AtomicJsonStore, read_legacy_shelf
+from state_store import AtomicJsonStore
 from url_guard import validate_url, download_proxies, socket_guard_scope
 
 log = logging.getLogger("subscriptions")
@@ -531,8 +531,6 @@ def _normalize_subscription_record(rec: dict[str, Any]) -> dict[str, Any]:
 
 def _subscription_from_record(record: Any) -> Optional[SubscriptionInfo]:
     field_names = {f.name for f in fields(SubscriptionInfo)}
-    if isinstance(record, SubscriptionInfo):
-        return record
     if isinstance(record, dict):
         try:
             normalized = _normalize_subscription_record(dict(record))
@@ -639,7 +637,6 @@ class SubscriptionManager:
         pdir = config.STATE_DIR
         if not os.path.isdir(pdir):
             os.makedirs(pdir, exist_ok=True)
-        self._legacy_path = os.path.join(pdir, "subscriptions")
         self._path = os.path.join(pdir, "subscriptions.json")
         self._store = AtomicJsonStore(self._path, kind="subscriptions")
         self._subs: dict[str, SubscriptionInfo] = {}
@@ -662,14 +659,7 @@ class SubscriptionManager:
 
     def _load_all(self) -> None:
         payload = self._store.load()
-        loaded_from_legacy = False
-        if payload is not None:
-            records = payload.get("items") or []
-        else:
-            legacy_items = read_legacy_shelf(self._legacy_path)
-            records = [raw for _key, raw in legacy_items] if legacy_items else []
-            if records:
-                loaded_from_legacy = True
+        records = (payload.get("items") or []) if payload is not None else []
 
         loaded_subs = self._iter_valid_subs(records)
         compact_records = []
@@ -679,12 +669,9 @@ class SubscriptionManager:
             self._url_index[self._normalize_url(sub.url)] = sub.id
             compact_records.append(_subscription_to_record(sub))
 
-        if loaded_from_legacy or (
-            payload is not None
-            and (
-                payload.get("schema_version") != self._store.schema_version
-                or compact_records != records
-            )
+        if payload is not None and (
+            payload.get("schema_version") != self._store.schema_version
+            or compact_records != records
         ):
             self._store.save({"items": compact_records})
 
