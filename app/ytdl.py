@@ -143,6 +143,11 @@ _MP_CTX = (
 # Grace period between SIGINT (lets yt-dlp/ffmpeg finalize the partial file,
 # e.g. when cancelling a livestream) and SIGKILL escalation.
 _CANCEL_GRACE_SECONDS = 15
+# At shutdown the wait is done in place (see DownloadQueue.close) and is
+# shorter: it has to end, with everything after it, inside the time a container
+# runtime gives a stopping container before it kills it. Docker's default is
+# 10 s; some runtimes give 5.
+_SHUTDOWN_GRACE_SECONDS = 3
 
 _LIVE_CHECK_INTERVAL = 60
 _LIVE_MAX_CHECK_INTERVAL = 3600
@@ -2489,9 +2494,22 @@ class DownloadQueue:
         # children) before tearing down the executor, so they aren't orphaned
         # when the server exits. Their queue entries stay persisted and are
         # re-imported/restarted on next startup.
-        for _key, download in list(self.queue.items()):
-            if download.started() and download.running():
-                download.cancel()
+        running = [
+            download for _key, download in list(self.queue.items())
+            if download.started() and download.running()
+        ]
+        for download in running:
+            download.cancel()
+        # cancel() leaves the SIGKILL to a timer on the event loop, and the
+        # loop is ending. Do the waiting here: a download that reacts to the
+        # interrupt is gone in a moment, and one that does not is killed.
+        # Left running, the interpreter waits for it at exit, for as long as
+        # its download takes.
+        deadline = time.monotonic() + _SHUTDOWN_GRACE_SECONDS
+        while time.monotonic() < deadline and any(download.running() for download in running):
+            time.sleep(0.05)
+        for download in running:
+            download._kill_if_alive()
         self._download_executor.shutdown(wait=False, cancel_futures=True)
         # Unlike the download executor these are drained, not cancelled: a
         # queued write is the newest state and must reach disk before exit.

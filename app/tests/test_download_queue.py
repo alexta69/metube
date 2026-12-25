@@ -12,6 +12,7 @@ import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import signal
 import time
 
 import yt_dlp
@@ -86,12 +87,16 @@ def test_close_cancels_running_downloads_before_shutdown(dq_env):
     dq.queue.dict["u-running"] = running
     dq.queue.dict["u-idle"] = idle
 
-    dq.close()
+    with patch("ytdl._SHUTDOWN_GRACE_SECONDS", 0):
+        dq.close()
 
-    # The active download's subprocess group is killed; the not-started one is
-    # left alone. Executor is shut down afterwards.
+    # The active download is interrupted, and killed if it is still running
+    # after the grace period; the not-started one is left alone. Executor is
+    # shut down afterwards.
     running.cancel.assert_called_once()
+    running._kill_if_alive.assert_called_once()
     idle.cancel.assert_not_called()
+    idle._kill_if_alive.assert_not_called()
     assert dq._download_executor._shutdown
 
 
@@ -2670,6 +2675,87 @@ async def test_a_worker_left_running_by_a_failed_start_is_stopped(dq_env):
 
     kill.assert_called_once()
     assert dq.done.get(url).info.status == "error"
+
+
+class _DownloadProcess:
+    """A real process standing in for a download's, in its own process group."""
+
+    def __init__(self, on_interrupt):
+        import subprocess
+        import sys
+        self._popen = subprocess.Popen(
+            [sys.executable, "-c",
+             "import os, signal, time\n"
+             "os.setpgrp()\n"
+             f"signal.signal(signal.SIGINT, {on_interrupt})\n"
+             "print('ready', flush=True)\n"
+             "time.sleep(60)\n"],
+            stdout=subprocess.PIPE,
+        )
+        assert self._popen.stdout.readline().strip() == b"ready"
+        self.pid = self._popen.pid
+
+    def is_alive(self):
+        return self._popen.poll() is None
+
+    def stop(self):
+        if self.is_alive():
+            self._popen.kill()
+        self._popen.wait()
+        self._popen.stdout.close()
+        return self._popen.returncode
+
+
+async def _queue_with_a_running_download(dq_env, process):
+    dq = DownloadQueue(dq_env, AsyncMock())
+    info = DownloadInfo(
+        id="vid1", title="Test Video", url="https://example.com/watch?v=1", quality="best",
+        download_type="video", codec="auto", format="any", folder="", custom_name_prefix="",
+        error=None, entry=None, playlist_item_limit=0, split_by_chapters=False, chapter_template="",
+    )
+    download = Download(dq_env.DOWNLOAD_DIR, dq_env.TEMP_DIR, "%(title)s.%(ext)s",
+                        "%(title)s.%(ext)s", "best", "any", {}, info)
+    download.proc = process
+    download.loop = MagicMock()  # where cancel() leaves its SIGKILL timer
+    await dq.queue.put(download)
+    return dq
+
+
+@pytest.mark.asyncio
+async def test_shutdown_kills_a_download_that_does_not_react_to_the_interrupt(dq_env):
+    # cancel() interrupts the download and leaves the SIGKILL to a timer on
+    # the event loop. At shutdown the loop is ending, so the timer never
+    # fired: a download process that did not react was left running, and the
+    # interpreter then waited for it at exit, for as long as the download took.
+    process = _DownloadProcess("signal.SIG_IGN")
+    try:
+        dq = await _queue_with_a_running_download(dq_env, process)
+        started = time.monotonic()
+        with patch("ytdl._SHUTDOWN_GRACE_SECONDS", 0.5):
+            dq.close()
+        waited = time.monotonic() - started
+        for _ in range(100):  # the kill is sent; the process ends a moment later
+            if not process.is_alive():
+                break
+            time.sleep(0.05)
+        assert not process.is_alive()
+        assert 0.5 <= waited < 5
+    finally:
+        assert process.stop() == -signal.SIGKILL
+
+
+@pytest.mark.asyncio
+async def test_shutdown_does_not_wait_for_a_download_that_stops_when_interrupted(dq_env):
+    process = _DownloadProcess("signal.SIG_DFL")
+    try:
+        dq = await _queue_with_a_running_download(dq_env, process)
+        started = time.monotonic()
+        with patch("ytdl._SHUTDOWN_GRACE_SECONDS", 30):
+            dq.close()
+        assert time.monotonic() - started < 10
+        assert not process.is_alive()
+    finally:
+        assert process.stop() == -signal.SIGINT
 
 
 def test_completed_record_with_a_format_no_longer_offered_still_loads(dq_env):
