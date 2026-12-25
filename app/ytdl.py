@@ -458,6 +458,9 @@ def _resolve_outtmpl_fields(template: str, info_dict: dict, prefixes: tuple[str,
         if root is None or not root.group(0).startswith(prefixes):
             continue
         resolved = _OUTTMPL_EVALUATOR.evaluate_outtmpl(match.group(0), info_dict)
+        # The result is still a template, which yt-dlp renders again for the
+        # download, so a '%' in the value ("100%%", "%(id)s") must stay literal.
+        resolved = resolved.replace('%', '%%')
         template = template[:match.start()] + resolved + template[match.end():]
 
     return template
