@@ -23,13 +23,25 @@ do_upgrade() {
     return 0
 }
 
+# Run MeTube, and again after each yt-dlp update it asks for (exit 42).
+#
+# A signal to stop is passed on to MeTube, once: tini signals this script
+# only, not its process group (see the Dockerfile), so MeTube hears of a stop
+# from here and from nowhere else. The script then ends with MeTube's own
+# exit status, so a container that stopped cleanly says so.
 run_supervised() {
     while true; do
         "$@" &
         child_pid=$!
-        trap 'kill -TERM "$child_pid" 2>/dev/null; wait "$child_pid" 2>/dev/null' TERM INT
+        trap 'kill -TERM "$child_pid" 2>/dev/null' TERM INT
         wait "$child_pid"
         exit_code=$?
+        # A trapped signal ends the wait at once, with MeTube still shutting
+        # down: wait until it is gone, and take its status, not the signal's.
+        while kill -0 "$child_pid" 2>/dev/null; do
+            wait "$child_pid"
+            exit_code=$?
+        done
         trap - TERM INT
         if [ "$exit_code" -eq 42 ]; then
             echo "MeTube requested yt-dlp update restart (exit 42)"

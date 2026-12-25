@@ -111,4 +111,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 ARG VERSION=dev
 ENV METUBE_VERSION=$VERSION
 
-ENTRYPOINT ["/usr/bin/tini", "-g", "--", "./docker-entrypoint.sh"]
+# No -g: the entrypoint passes a stop signal on to MeTube itself. With -g tini
+# signalled the whole process group as well, and MeTube was told to stop twice.
+ENTRYPOINT ["/usr/bin/tini", "--", "./docker-entrypoint.sh"]

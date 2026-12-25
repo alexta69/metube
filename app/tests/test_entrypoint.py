@@ -1,26 +1,48 @@
-"""The container entrypoint's ownership change, run with stand-in commands.
+"""The container entrypoint, run with stand-in commands.
 
 The real script is run as it is; ``id`` is replaced so it takes the root
-branch, and ``chown``, ``gosu`` and the rest only record how they were called.
+branch, ``chown`` records how it was called, and a small script stands in
+for MeTube.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
-ENTRYPOINT = os.path.join(os.path.dirname(__file__), "..", "..", "docker-entrypoint.sh")
+ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+ENTRYPOINT = os.path.join(ROOT, "docker-entrypoint.sh")
+DOCKERFILE = os.path.join(ROOT, "Dockerfile")
+
+# Stands in for MeTube: it writes what happens to it to $APP_LOG, one word a
+# line. It runs until told to stop and then takes a moment to shut down, as
+# MeTube does. With $APP_UPDATES_FIRST its first run asks for a yt-dlp update
+# instead. The entrypoint's pip calls reach it too, as "python3 -m pip".
+_APP = """
+if [ "$1" = "-m" ]; then echo pip >> "$APP_LOG"; exit 0; fi
+first_run=true; [ -e "$APP_LOG" ] && first_run=false
+echo started >> "$APP_LOG"
+if [ -n "$APP_UPDATES_FIRST" ] && [ "$first_run" = true ]; then exit 42; fi
+trap 'echo stop >> "$APP_LOG"; stopping=1' TERM
+while [ -z "$stopping" ]; do sleep 0.1; done
+sleep 0.5
+echo done >> "$APP_LOG"
+exit 0
+"""
 
 
-def _run_entrypoint(tmp: str, **env: str) -> list[list[str]]:
-    """Run the entrypoint as "root" and return the arguments of each chown call."""
+@contextlib.contextmanager
+def _stand_ins(tmp: str, python3: str = "exit 0", **env: str):
+    """The environment to run the entrypoint in, as "root"."""
     bin_dir = os.path.join(tmp, "bin")
     os.makedirs(bin_dir)
-    calls = os.path.join(tmp, "chown-calls")
 
     def stub(name: str, body: str) -> None:
         path = os.path.join(bin_dir, name)
@@ -31,14 +53,16 @@ def _run_entrypoint(tmp: str, **env: str) -> list[list[str]]:
     stub("id", "echo 0")
     # One line per call, arguments separated by tabs.
     stub("chown", 'for arg in "$@"; do printf "%s\\t" "$arg"; done >> "$CHOWN_CALLS"; echo >> "$CHOWN_CALLS"')
-    stub("gosu", "exit 0")
+    # Becomes the command it is given, as the real one does.
+    stub("gosu", 'shift; exec "$@"')
     stub("bgutil-pot", "exit 0")
-    stub("python3", "exit 0")
+    stub("python3", python3)
 
     downloads = os.path.join(tmp, "downloads")
     full_env = {
         "PATH": bin_dir + os.pathsep + os.environ["PATH"],
-        "CHOWN_CALLS": calls,
+        "CHOWN_CALLS": os.path.join(tmp, "chown-calls"),
+        "APP_LOG": os.path.join(tmp, "app-log"),
         "PUID": "1000",
         "PGID": "1000",
         "UMASK": "022",
@@ -52,17 +76,32 @@ def _run_entrypoint(tmp: str, **env: str) -> list[list[str]]:
     provider_log = "/tmp/bgutil-pot.log"
     had_provider_log = os.path.exists(provider_log)
     try:
-        result = subprocess.run(
-            ["sh", ENTRYPOINT], cwd=tmp, env=full_env, capture_output=True, text=True, timeout=60,
-        )
+        yield full_env
     finally:
         if not had_provider_log and os.path.exists(provider_log):
             os.remove(provider_log)
+
+
+def _run_entrypoint(tmp: str, **env: str) -> list[list[str]]:
+    """Run the entrypoint as "root" and return the arguments of each chown call."""
+    with _stand_ins(tmp, **env) as full_env:
+        result = subprocess.run(
+            ["sh", ENTRYPOINT], cwd=tmp, env=full_env, capture_output=True, text=True, timeout=60,
+        )
     assert result.returncode == 0, result.stdout + result.stderr
+    calls = full_env["CHOWN_CALLS"]
     if not os.path.exists(calls):
         return []
     with open(calls, encoding="utf-8") as f:
         return [line.rstrip("\n").rstrip("\t").split("\t") for line in f if line.strip()]
+
+
+def _tini_signals_the_group() -> bool:
+    """Whether the image's tini is told to signal the whole process group (-g)."""
+    with open(DOCKERFILE, encoding="utf-8") as f:
+        entrypoint = next(line for line in f if line.startswith("ENTRYPOINT"))
+    assert "tini" in entrypoint and "docker-entrypoint.sh" in entrypoint, entrypoint
+    return '"-g"' in entrypoint
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs a POSIX shell")
@@ -128,6 +167,79 @@ class EntrypointOwnershipTests(unittest.TestCase):
     def test_chown_dirs_false_changes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(_run_entrypoint(tmp, CHOWN_DIRS="false"), [])
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs a POSIX shell")
+class EntrypointStopTests(unittest.TestCase):
+    """Stopping the container: tini gets the signal and passes it on."""
+
+    def _start(self, tmp: str, **env: str) -> subprocess.Popen:
+        stand_ins = _stand_ins(tmp, python3=_APP, **env)
+        full_env = stand_ins.__enter__()
+        self.addCleanup(stand_ins.__exit__, None, None, None)
+        self.app_log = full_env["APP_LOG"]
+        # Its own process group, as it has under tini.
+        process = subprocess.Popen(
+            ["sh", ENTRYPOINT], cwd=tmp, env=full_env, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.addCleanup(self._kill, process)
+        return process
+
+    @staticmethod
+    def _kill(process: subprocess.Popen) -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        process.stdout.close()
+
+    def _log(self) -> list[str]:
+        if not os.path.exists(self.app_log):
+            return []
+        with open(self.app_log, encoding="utf-8") as f:
+            return f.read().split()
+
+    def _wait_for(self, expected: list[str]) -> None:
+        deadline = time.monotonic() + 20
+        while self._log() != expected:
+            self.assertLess(time.monotonic(), deadline, f"the log is {self._log()}, not {expected}")
+            time.sleep(0.05)
+
+    def _stop(self, process: subprocess.Popen) -> int:
+        """Send SIGTERM to the script alone, as tini does, and wait for the exit."""
+        os.kill(process.pid, signal.SIGTERM)
+        return process.wait(timeout=20)
+
+    def test_tini_leaves_passing_a_stop_on_to_the_script(self):
+        # With -g tini signals the script's whole process group, MeTube
+        # included, and the script passes the signal on as well: MeTube was
+        # told to stop twice, the second time in the middle of shutting down.
+        self.assertFalse(_tini_signals_the_group())
+
+    def test_a_stop_is_passed_on_and_ends_with_metubes_exit_status(self):
+        # The script used to end with the signal's status (143) however
+        # MeTube itself had ended, so a clean stop looked like a failure.
+        with tempfile.TemporaryDirectory() as tmp:
+            process = self._start(tmp)
+            self._wait_for(["started"])
+            status = self._stop(process)
+            self.assertEqual(self._log(), ["started", "stop", "done"])
+            self.assertEqual(status, 0, process.stdout.read())
+
+    def test_metube_is_started_again_after_a_yt_dlp_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            process = self._start(tmp, APP_UPDATES_FIRST="1")
+            # Exit 42 asks for the update: pip is looked for, then run.
+            self._wait_for(["started", "pip", "pip", "started"])
+            status = self._stop(process)
+            self.assertEqual(self._log(), ["started", "pip", "pip", "started", "stop", "done"])
+            self.assertEqual(status, 0, process.stdout.read())
+
+    def test_metubes_own_failure_is_the_exit_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with _stand_ins(tmp, python3="exit 3") as full_env:
+                result = subprocess.run(["sh", ENTRYPOINT], cwd=tmp, env=full_env, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 3)
 
 
 if __name__ == "__main__":
