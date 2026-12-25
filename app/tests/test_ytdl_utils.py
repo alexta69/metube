@@ -297,6 +297,22 @@ class ResolveOuttmplFieldsTests(unittest.TestCase):
         )
         self.assertEqual(result, "5 - %(title)s.%(ext)s")
 
+    def test_percent_in_value_is_literal_when_yt_dlp_renders_the_result(self):
+        # yt-dlp renders the returned template again when it downloads the
+        # item; a value must come out of that as it went in, and in the same
+        # folder the feed's own metadata files get (rendered in one pass).
+        ydl = ytdl.yt_dlp.YoutubeDL({'quiet': True})
+        info = {'id': 'abc123', 'title': 'video', 'ext': 'mp4'}
+        template = '%(playlist_title)s/%(title)s.%(ext)s'
+        for title in ('Best of 100%%', 'Rates in %(id)s', '100% Hits', '50%(off)s'):
+            with self.subTest(title=title):
+                result = _resolve_outtmpl_fields(template, {'playlist_title': title}, ('playlist',))
+                self.assertEqual(ydl.prepare_filename(info, outtmpl=result), f'{title}/video.mp4')
+                self.assertEqual(
+                    ydl.prepare_filename(info, outtmpl=result),
+                    ydl.prepare_filename({**info, 'playlist_title': title}, outtmpl=template),
+                )
+
     def test_malicious_playlist_title_cannot_escape_via_template(self):
         malicious_title = '/tmp/METUBE_ARBITRARY_WRITE_POC'
         entry = {
