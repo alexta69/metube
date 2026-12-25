@@ -476,6 +476,48 @@ describe('DownloadsService', () => {
     expect(service.done.has('u1')).toBe(false);
   });
 
+  describe('a burst of changes', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const finished = (url: string) => ({ url, title: url, status: 'finished' }) as Download;
+
+    it('is announced twice, not once per download: the lists are redrawn on each', () => {
+      for (let i = 0; i < 1000; i++) {
+        service.done.set(`u${i}`, finished(`u${i}`));
+      }
+      const sizes: number[] = [];
+      service.doneChanged.subscribe(() => sizes.push(service.done.size));
+
+      for (let i = 0; i < 1000; i++) {
+        socket.emit('cleared', JSON.stringify(`u${i}`));
+      }
+      // The first at once, so that a single change is not held back.
+      expect(sizes).toEqual([999]);
+      expect(service.done.size).toBe(0);
+
+      vi.advanceTimersByTime(100);
+      expect(sizes).toEqual([999, 0]);
+      vi.advanceTimersByTime(1000);
+      expect(sizes).toEqual([999, 0]);
+    });
+
+    it('that goes on is announced as it goes', () => {
+      let announced = 0;
+      service.queueChanged.subscribe(() => announced++);
+
+      for (let i = 0; i < 50; i++) {
+        socket.emit('added', JSON.stringify({ url: `u${i}`, title: 't', status: 'pending' }));
+        vi.advanceTimersByTime(10);
+      }
+      vi.advanceTimersByTime(100);
+
+      expect(service.queue.size).toBe(50);
+      expect(announced).toBeGreaterThanOrEqual(5);
+      expect(announced).toBeLessThanOrEqual(7);
+    });
+  });
+
   it('socket configuration updates configuration', () => {
     socket.emit('configuration', JSON.stringify({ CUSTOM_DIRS: true }));
     expect(service.configuration['CUSTOM_DIRS']).toBe(true);

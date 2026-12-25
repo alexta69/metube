@@ -1,10 +1,23 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, of, Subject } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { asyncScheduler, Observable, of, Subject } from 'rxjs';
+import { catchError, share, throttleTime } from 'rxjs/operators';
 import { MeTubeSocket } from './metube-socket.service';
 import { Download, FormatCatalog, Status, State } from '../interfaces';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
+// The server sends one message per download, also when a thousand of them
+// change at once (a playlist is added, "Clear completed"), and every
+// announcement of a change redraws the lists. The first change is announced
+// at once; those that follow within this time are announced together at its end.
+const BURST_MS = 100;
+
+function inBursts(changes: Observable<void>): Observable<void> {
+  return changes.pipe(
+    throttleTime(BURST_MS, asyncScheduler, { leading: true, trailing: true }),
+    share(),
+  );
+}
 
 // Maximum number of /add or /retry requests to have in flight at once when
 // queuing many items (batch import, picked playlist entries, Retry failed).
@@ -62,13 +75,18 @@ export class DownloadsService {
   loading = true;
   queue = new Map<string, Download>();
   done = new Map<string, Download>();
-  queueChanged = new Subject<void>();
-  doneChanged = new Subject<void>();
+  private queueChanges = new Subject<void>();
+  private doneChanges = new Subject<void>();
+  private updates = new Subject<void>();
+  // The queue and done maps are current as soon as a message arrives; these
+  // say when to look at them again.
+  readonly queueChanged = inBursts(this.queueChanges);
+  readonly doneChanged = inBursts(this.doneChanges);
+  readonly updated = inBursts(this.updates);
   ytdlOptionsChanged = new Subject<Record<string, unknown>>();
   ytdlOptionPresetsChanged = new Subject<{ success: boolean; msg: string }>();
   configurationChanged = new Subject<Record<string, unknown>>();
   formatsChanged = new Subject<FormatCatalog>();
-  updated = new Subject<void>();
 
   configuration: Record<string, unknown> = {};
   // The download options the server offers; null until it sends them.
@@ -85,15 +103,15 @@ export class DownloadsService {
       data[0].forEach(entry => this.queue.set(...entry));
       this.done.clear();
       data[1].forEach(entry => this.done.set(...entry));
-      this.queueChanged.next();
-      this.doneChanged.next();
+      this.queueChanges.next();
+      this.doneChanges.next();
     });
     this.socket.fromEvent('added')
     .pipe(takeUntilDestroyed())
     .subscribe((strdata: string) => {
       const data: Download = JSON.parse(strdata);
       this.queue.set(data.url, data);
-      this.queueChanged.next();
+      this.queueChanges.next();
     });
     this.socket.fromEvent('updated')
     .pipe(takeUntilDestroyed())
@@ -109,7 +127,7 @@ export class DownloadsService {
       data.checked = !!dl.checked;
       data.deleting = !!dl.deleting;
       this.queue.set(data.url, data);
-      this.updated.next();
+      this.updates.next();
     });
     this.socket.fromEvent('completed')
     .pipe(takeUntilDestroyed())
@@ -117,22 +135,22 @@ export class DownloadsService {
       const data: Download = JSON.parse(strdata);
       this.queue.delete(data.url);
       this.done.set(data.url, data);
-      this.queueChanged.next();
-      this.doneChanged.next();
+      this.queueChanges.next();
+      this.doneChanges.next();
     });
     this.socket.fromEvent('canceled')
     .pipe(takeUntilDestroyed())
     .subscribe((strdata: string) => {
       const data: string = JSON.parse(strdata);
       this.queue.delete(data);
-      this.queueChanged.next();
+      this.queueChanges.next();
     });
     this.socket.fromEvent('cleared')
     .pipe(takeUntilDestroyed())
     .subscribe((strdata: string) => {
       const data: string = JSON.parse(strdata);
       this.done.delete(data);
-      this.doneChanged.next();
+      this.doneChanges.next();
     });
     this.socket.fromEvent('formats')
     .pipe(takeUntilDestroyed())
@@ -263,7 +281,7 @@ export class DownloadsService {
             }
           }
         }
-        (where === 'queue' ? this.queueChanged : this.doneChanged).next();
+        (where === 'queue' ? this.queueChanges : this.doneChanges).next();
         return this.handleHTTPError(err);
       })
     );
