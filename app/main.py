@@ -794,6 +794,21 @@ async def _shutdown_download_manager(app):
     Download.shutdown_manager()
 
 
+# A stopping server waits this long for the requests it is still answering,
+# then cancels them. The page's websocket is such a request, and one that
+# never ends by itself, so with a page open the whole wait is always spent:
+# aiohttp's default of 60 s meant a container was killed before the downloads
+# were stopped or the exit status passed on. A file being sent or an add being
+# looked up is cut off too; neither was going to outlive the stop.
+#
+# The downloads are stopped only after this, which takes up to
+# ytdl._SHUTDOWN_GRACE_SECONDS more, and aiohttp may spend this wait twice
+# (once waiting, once for the canceled requests to end). All of it has to fit
+# in the time a container runtime gives a stopping container: Docker's
+# default is 10 s, some give 5.
+_SHUTDOWN_REQUEST_SECONDS = 1
+
+
 app.on_startup.append(_download_queue_startup)
 app.on_cleanup.append(_shutdown_download_manager)
 
@@ -1631,8 +1646,10 @@ if __name__ == '__main__':
     if config.HTTPS:
         ssl_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ssl_context.load_cert_chain(certfile=config.CERTFILE, keyfile=config.KEYFILE)
-        web.run_app(app, host=config.HOST, port=config.PORT, ssl_context=ssl_context, access_log=isAccessLogEnabled())
+        web.run_app(app, host=config.HOST, port=config.PORT, ssl_context=ssl_context, access_log=isAccessLogEnabled(),
+                    shutdown_timeout=_SHUTDOWN_REQUEST_SECONDS)
     else:
-        web.run_app(app, host=config.HOST, port=config.PORT, access_log=isAccessLogEnabled())
+        web.run_app(app, host=config.HOST, port=config.PORT, access_log=isAccessLogEnabled(),
+                    shutdown_timeout=_SHUTDOWN_REQUEST_SECONDS)
     if _RESTART_FOR_UPDATE:
         sys.exit(42)

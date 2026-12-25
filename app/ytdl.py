@@ -143,9 +143,10 @@ _MP_CTX = (
 # e.g. when cancelling a livestream) and SIGKILL escalation.
 _CANCEL_GRACE_SECONDS = 15
 # At shutdown the wait is done in place (see DownloadQueue.close) and is
-# shorter: it has to end, with everything after it, inside the time a container
-# runtime gives a stopping container before it kills it. Docker's default is
-# 10 s; some runtimes give 5.
+# shorter: with the wait for open requests that comes before it (see
+# _SHUTDOWN_REQUEST_SECONDS in main.py) and everything after it, it has to end
+# inside the time a container runtime gives a stopping container before it
+# kills it. Docker's default is 10 s; some runtimes give 5.
 _SHUTDOWN_GRACE_SECONDS = 3
 
 _LIVE_CHECK_INTERVAL = 60
