@@ -153,6 +153,7 @@ ui/src/app/          — Angular standalone components (no NgModules)
 - Real-time communication uses Socket.IO events, not REST polling.
 - Frontend uses standalone Angular components with `inject()` for DI, RxJS Subjects for state, and `takeUntilDestroyed()` for cleanup.
 - Frontend components use OnPush change detection: subscribe callbacks must call `cdr.markForCheck()`.
+- A blocking lookup (a yt-dlp extraction, a DNS query) runs through `bg_tasks.in_thread`, not the event loop's default executor: the interpreter waits for that pool's threads at exit, so a slow site kept a stopped server running. A test fails on `run_in_executor(None, …)` in `ytdl.py` or `subscriptions.py`.
 - State is persisted as JSON files via `AtomicJsonStore` in `app/state_store.py`.
 - Persisted state stays compact: the completed queue deliberately drops bulky entry data (see `_compact_persisted_entry` in `app/ytdl.py`). Don't expand what gets persisted without discussion.
 - Custom yt-dlp postprocessors added to `ytdl_params['postprocessors']` run in **list order** within a stage. When combining postprocessors, mirror the ordering the yt-dlp CLI would produce (e.g. sponsor-segment removal before chapter splitting).

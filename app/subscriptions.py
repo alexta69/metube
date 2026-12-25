@@ -258,12 +258,10 @@ async def browse_playlist(
         ytdl_options_presets, ytdl_options_overrides, config.YTDL_OPTIONS_PRESETS,
         allow_overrides=config.ALLOW_YTDL_OPTIONS_OVERRIDES,
     )
-    loop = asyncio.get_running_loop()
     # SSRF guard, same as add_subscription: block non-http(s) schemes and
     # internal/metadata hosts before yt-dlp fetches anything.
     proxies = download_proxies({**config.YTDL_OPTIONS, **extra})
-    url_error = await loop.run_in_executor(
-        None,
+    url_error = await bg_tasks.in_thread(
         partial(
             validate_url,
             url,
@@ -275,8 +273,7 @@ async def browse_playlist(
         log.warning('Rejected browse URL "%s": %s', url, url_error)
         return {"status": "error", "msg": url_error}
     try:
-        info, entries = await loop.run_in_executor(
-            None,
+        info, entries = await bg_tasks.in_thread(
             partial(
                 extract_flat_playlist,
                 config,
@@ -802,8 +799,8 @@ class SubscriptionManager:
             **self.config.YTDL_OPTIONS,
             **self._scan_extra_opts(options),
         })
-        url_error = await asyncio.get_running_loop().run_in_executor(
-            None, partial(validate_url, url,
+        url_error = await bg_tasks.in_thread(
+            partial(validate_url, url,
                           allow_private=getattr(self.config, "ALLOW_PRIVATE_ADDRESSES", False),
                           proxies=proxies))
         if url_error is not None:
@@ -831,8 +828,7 @@ class SubscriptionManager:
             scan_first = self.config.SUBSCRIPTION_SCAN_PLAYLIST_END
             scan_extra_opts = self._scan_extra_opts(options)
             try:
-                info, entries = await asyncio.get_running_loop().run_in_executor(
-                    None,
+                info, entries = await bg_tasks.in_thread(
                     partial(extract_flat_playlist, self.config, url, scan_first, extra_opts=scan_extra_opts),
                 )
             except yt_dlp.utils.YoutubeDLError as exc:
@@ -1052,8 +1048,7 @@ class SubscriptionManager:
         scan_extra_opts = self._scan_extra_opts(sub.options)
         log.info("Checking subscription: %s", sub.name)
         try:
-            info, entries = await asyncio.get_running_loop().run_in_executor(
-                None,
+            info, entries = await bg_tasks.in_thread(
                 partial(extract_flat_playlist, self.config, sub.url, scan, extra_opts=scan_extra_opts),
             )
         except yt_dlp.utils.YoutubeDLError as exc:

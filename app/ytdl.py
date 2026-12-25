@@ -1679,8 +1679,8 @@ class DownloadQueue:
         self.active_downloads = set()
         self.semaphore = asyncio.Semaphore(self.config.MAX_CONCURRENT_DOWNLOADS)
         # Each active download parks two threads for its whole duration
-        # (proc.join + status_queue.get). A dedicated pool keeps those from
-        # starving the default executor, which extract_info/live-probes also use.
+        # (proc.join + status_queue.get), so they get a pool of their own and
+        # cannot hold up anything else that runs in a thread.
         self._download_executor = ThreadPoolExecutor(
             max_workers=2 * self.config.MAX_CONCURRENT_DOWNLOADS + 2,
             thread_name_prefix="dl",
@@ -1818,8 +1818,7 @@ class DownloadQueue:
             return
 
         try:
-            entry = await asyncio.get_running_loop().run_in_executor(
-                None,
+            entry = await bg_tasks.in_thread(
                 partial(
                     self.__extract_info,
                     url,
@@ -2167,8 +2166,7 @@ class DownloadQueue:
 
     async def __write_feed_metadata(self, entry, etype, options: DownloadOptions):
         try:
-            await asyncio.get_running_loop().run_in_executor(
-                None,
+            await bg_tasks.in_thread(
                 partial(
                     self.__write_feed_metadata_sync, entry, etype, options.download_type, options.folder,
                     options.ytdl_options_presets, options.ytdl_options_overrides, options.video_password,
@@ -2327,8 +2325,8 @@ class DownloadQueue:
         # the address check is skipped rather than leaking the hostname here.
         proxies = download_proxies(self._build_ytdl_options(
             options.ytdl_options_presets, options.ytdl_options_overrides, options.video_password))
-        url_error = await asyncio.get_running_loop().run_in_executor(
-            None, partial(validate_url, url,
+        url_error = await bg_tasks.in_thread(
+            partial(validate_url, url,
                           allow_private=self.config.ALLOW_PRIVATE_ADDRESSES,
                           proxies=proxies))
         if url_error is not None:
@@ -2337,8 +2335,7 @@ class DownloadQueue:
             return {'status': 'error', 'msg': url_error}
         extract_logger = _ExtractYtdlLogger()
         try:
-            entry = await asyncio.get_running_loop().run_in_executor(
-                None,
+            entry = await bg_tasks.in_thread(
                 partial(self.__extract_info, url, options.ytdl_options_presets,
                         options.ytdl_options_overrides, extract_logger,
                         video_password=options.video_password),
