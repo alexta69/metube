@@ -93,9 +93,10 @@ uv run pytest app/tests/
 
 All of these run in CI (`.github/workflows/main.yml`) on every push to master and must pass.
 
-The backend tests need no frontend build and can run from the repo root or
-from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a stand-in UI
-directory before `main` is imported.
+The backend tests need no frontend build and no network, and can run from the
+repo root or from `app/`: `app/tests/conftest.py` points `BASE_DIR` at a
+stand-in UI directory before `main` is imported, and resolves the host names in
+test URLs itself, without DNS.
 
 Every non-markdown push to master builds multi-arch Docker images and cuts a dated
 release the same day. **Master is continuously released** — a PR must be
