@@ -4,31 +4,10 @@ import asyncio
 import json
 import os
 import shelve
-import sys
 import tempfile
 import time
-import types
 import unittest
 from unittest.mock import MagicMock, patch
-
-fake_yt_dlp = types.ModuleType("yt_dlp")
-fake_networking = types.ModuleType("yt_dlp.networking")
-fake_impersonate = types.ModuleType("yt_dlp.networking.impersonate")
-
-
-class _ImpersonateTarget:
-    @staticmethod
-    def from_str(value):
-        return value
-
-
-fake_impersonate.ImpersonateTarget = _ImpersonateTarget
-fake_networking.impersonate = fake_impersonate
-fake_yt_dlp.networking = fake_networking
-fake_yt_dlp.utils = types.SimpleNamespace(YoutubeDLError=Exception)
-sys.modules.setdefault("yt_dlp", fake_yt_dlp)
-sys.modules.setdefault("yt_dlp.networking", fake_networking)
-sys.modules.setdefault("yt_dlp.networking.impersonate", fake_impersonate)
 
 import subscriptions
 from subscriptions import (

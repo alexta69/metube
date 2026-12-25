@@ -8,34 +8,9 @@ import os
 import threading
 import time
 import shelve
-import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
-
-fake_yt_dlp = types.ModuleType("yt_dlp")
-fake_networking = types.ModuleType("yt_dlp.networking")
-fake_impersonate = types.ModuleType("yt_dlp.networking.impersonate")
-fake_utils = types.ModuleType("yt_dlp.utils")
-
-
-class _ImpersonateTarget:
-    @staticmethod
-    def from_str(value):
-        return value
-
-
-fake_impersonate.ImpersonateTarget = _ImpersonateTarget
-fake_networking.impersonate = fake_impersonate
-fake_utils.STR_FORMAT_RE_TMPL = r"(?P<prefix>)%\((?P<has_key>{})\)(?P<format>[-0-9.]*{})"
-fake_utils.STR_FORMAT_TYPES = "diouxXeEfFgGcrsa"
-fake_yt_dlp.networking = fake_networking
-fake_yt_dlp.utils = fake_utils
-sys.modules.setdefault("yt_dlp", fake_yt_dlp)
-sys.modules.setdefault("yt_dlp.networking", fake_networking)
-sys.modules.setdefault("yt_dlp.networking.impersonate", fake_impersonate)
-sys.modules.setdefault("yt_dlp.utils", fake_utils)
 
 from ytdl import DownloadInfo, PersistentQueue
 
