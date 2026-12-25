@@ -1,0 +1,26 @@
+[
+  {
+    "context": [
+      "/add",
+      "/audio_download",
+      "/browse",
+      "/cancel-add",
+      "/cookie-status",
+      "/delete",
+      "/delete-cookies",
+      "/download",
+      "/formats",
+      "/history",
+      "/presets",
+      "/retry",
+      "/socket.io",
+      "/start",
+      "/subscribe",
+      "/subscriptions",
+      "/upload-cookies",
+      "/version"
+    ],
+    "target": "http://localhost:8081",
+    "ws": true
+  }
+]

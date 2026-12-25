@@ -50,6 +50,10 @@ uv sync
 uv run python3 app/main.py
 ```
 
+While working on the UI, `pnpm start` in `ui/` serves it at <http://localhost:4200>
+and rebuilds it as you edit. It passes API requests on to a MeTube running on
+port 8081, so start one as above first.
+
 A Docker image can be built locally (it builds the UI too):
 
 ```bash

@@ -1353,3 +1353,24 @@ async def test_revalidated_download_keeps_its_policy(tmp_path, name, first, reva
         assert cached.status == 304
         assert cached.headers.get("Content-Security-Policy") == revalidated
         assert cached.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_the_ui_dev_server_passes_every_route_on():
+    # `pnpm start` serves the UI from the Angular dev server and passes the
+    # backend's routes on to a MeTube on port 8081, as ui/proxy.conf.json
+    # lists them. A route missing from that list is answered by the dev server
+    # with the UI's index page.
+    proxy_conf = Path(__file__).resolve().parents[2] / "ui" / "proxy.conf.json"
+    passed_on = {path for entry in json.loads(proxy_conf.read_text()) for path in entry["context"]}
+
+    served = set()
+    for resource in main.app.router.resources():
+        info = resource.get_info()
+        path = info.get("path") or info.get("formatter") or info.get("prefix") or ""
+        served.add("/" + path.strip("/").split("/")[0])
+    # The UI's own files, which the dev server serves itself.
+    served -= {"/", "/robots.txt"}
+
+    assert served, "no routes found"
+    assert served <= passed_on, f"add to ui/proxy.conf.json: {sorted(served - passed_on)}"
+    assert passed_on <= served, f"remove from ui/proxy.conf.json: {sorted(passed_on - served)}"
