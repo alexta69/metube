@@ -2080,6 +2080,18 @@ async def test_add_sets_clip_bounds_on_download_info(dq_env):
     assert download.info.clip_end == 99.5
 
 
+@pytest.fixture
+def probes_by_hand():
+    """For a test that calls the probe of a scheduled stream itself.
+
+    The queue's monitor probes a newly scheduled stream at once, in a task of
+    its own, so the stream was probed twice at the same time and the test
+    passed only while its own lookup happened to end first.
+    """
+    with patch.object(DownloadQueue, "_start_live_monitor"):
+        yield
+
+
 def _upcoming_entry(url: str, *, release_timestamp: float | None = None) -> dict:
     return {
         "_type": "video",
@@ -2130,7 +2142,7 @@ async def test_add_upcoming_stream_without_start_time_is_scheduled(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_scheduled_starts_when_live(dq_env):
+async def test_probe_scheduled_starts_when_live(dq_env, probes_by_hand):
     notifier = AsyncMock()
     url = "https://example.com/live-upcoming"
     start_mock = AsyncMock()
@@ -2164,7 +2176,7 @@ async def test_probe_scheduled_starts_when_live(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_scheduled_download_passes_video_password(dq_env):
+async def test_probe_scheduled_download_passes_video_password(dq_env, probes_by_hand):
     # A password-protected upcoming stream must keep re-authenticating on every
     # scheduled probe, not just on the initial add. add_entry() deliberately
     # doesn't accept video_password (subscriptions are out of scope for it), so
@@ -2253,7 +2265,7 @@ async def test_import_scheduled_re_registers_monitor(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_transient_error_retries_without_failing(dq_env):
+async def test_probe_transient_error_retries_without_failing(dq_env, probes_by_hand):
     """A single probe failure must not abandon the scheduled stream."""
     import ytdl
 
@@ -2282,7 +2294,7 @@ async def test_probe_transient_error_retries_without_failing(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_gives_up_after_max_failures(dq_env):
+async def test_probe_gives_up_after_max_failures(dq_env, probes_by_hand):
     import ytdl
 
     notifier = AsyncMock()
@@ -2309,7 +2321,7 @@ async def test_probe_gives_up_after_max_failures(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_that_returns_nothing_counts_as_a_failure(dq_env):
+async def test_probe_that_returns_nothing_counts_as_a_failure(dq_env, probes_by_hand):
     # With ignoreerrors in YTDL_OPTIONS, yt-dlp reports a failed extraction by
     # returning None rather than raising. That was read as a successful probe,
     # which then crashed on the missing result: the failure was never counted,
@@ -2341,7 +2353,7 @@ async def test_probe_that_returns_nothing_counts_as_a_failure(dq_env):
 
 
 @pytest.mark.asyncio
-async def test_probe_recovers_after_transient_then_starts(dq_env):
+async def test_probe_recovers_after_transient_then_starts(dq_env, probes_by_hand):
     """A transient failure followed by a successful live probe should start the download."""
     import ytdl
 
