@@ -907,7 +907,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(upd["subscription"]["title_regex"], "foo|bar")
             self.assertEqual(mgr.list_all()[0].title_regex, "foo|bar")
 
-    async def _add_one_subscription(self, mgr):
+    async def _add_one_subscription(self, mgr, options=DownloadOptions()):
         with patch(
             "subscriptions.extract_flat_playlist",
             return_value=(
@@ -918,7 +918,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             result = await mgr.add_subscription(
                 "https://example.com/playlist?list=UULFabc",
                 check_interval_minutes=60,
-                options=DownloadOptions(),
+                options=options,
             )
         return result["subscription"]["id"]
 
@@ -988,6 +988,19 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
             reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
             self.assertEqual(reloaded.get(sub_id).options.folder, "archive")
+
+    async def test_a_new_subscription_holds_a_blank_folder_as_it_will_after_a_restart(self):
+        # The page sends "" for no folder, a stored record gives None.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _Config(tmp)
+            mgr = SubscriptionManager(cfg, _Queue(), _Notifier())
+            sub_id = await self._add_one_subscription(
+                mgr, DownloadOptions(folder="", chapter_template=""))
+
+            reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
+            self.assertEqual(mgr.get(sub_id).options, reloaded.get(sub_id).options)
+            self.assertIsNone(mgr.get(sub_id).options.folder)
+            self.assertIsNone(mgr.get(sub_id).options.chapter_template)
 
     async def test_update_subscription_clears_folder(self):
         # An empty folder is valid and means the base download directory.

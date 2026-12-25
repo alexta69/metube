@@ -445,8 +445,12 @@ _OPTIONS_STORED_BLANK = ("folder", "chapter_template")
 
 
 def _kept_options(options: DownloadOptions) -> DownloadOptions:
-    """*options* as a subscription keeps them: without what it does not keep."""
-    return options.replace(**{name: None for name in _OPTIONS_NOT_KEPT})
+    """*options* as a subscription keeps them: without what it does not keep,
+    and with a blank as None, which is what it is after a restart."""
+    return options.replace(
+        **{name: None for name in _OPTIONS_NOT_KEPT},
+        **{name: getattr(options, name) or None for name in _OPTIONS_STORED_BLANK},
+    )
 
 
 def _options_to_record(options: DownloadOptions) -> dict[str, Any]:
