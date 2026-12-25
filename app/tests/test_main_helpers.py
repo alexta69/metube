@@ -27,6 +27,11 @@ class MigrateLegacyRequestTests(unittest.TestCase):
         self.assertEqual(post["codec"], "auto")
         self.assertEqual(post["format"], "m4a")
 
+    def test_legacy_audio_without_a_quality_is_best_as_legacy_video_is(self):
+        post = {"format": "mp3"}
+        main._migrate_legacy_request(post)
+        self.assertEqual((post["download_type"], post["format"], post["quality"]), ("audio", "mp3", "best"))
+
     def test_legacy_thumbnail(self):
         post = {"format": "thumbnail", "quality": "best"}
         main._migrate_legacy_request(post)

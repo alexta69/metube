@@ -112,6 +112,36 @@ class TestResolveSelection:
         assert str(exc.value) == "quality must be one of ['128', '192', 'best'] for format m4a"
 
 
+class TestFromLegacySelection:
+    @pytest.mark.parametrize("legacy,expected", [
+        (("m4a", "192", None, None), ("audio", "auto", "m4a", "192")),
+        (("mp3", None, None, None), ("audio", "auto", "mp3", "best")),
+        (("thumbnail", "1080", "h264", None), ("thumbnail", "auto", "jpg", "best")),
+        (("captions", "1080", None, "vtt"), ("captions", "auto", "vtt", "best")),
+        (("captions", None, None, None), ("captions", "auto", "srt", "best")),
+        (("any", "best_ios", "h264", None), ("video", "h264", "ios", "best")),
+        (("mp4", "audio", "h265", None), ("audio", "auto", "m4a", "best")),
+        (("mp4", "1080", "h265", None), ("video", "h265", "mp4", "1080")),
+        ((None, None, None, None), ("video", "auto", "any", "best")),
+        ((" MP4 ", " 1080 ", " H264 ", None), ("video", "h264", "mp4", "1080")),
+        # 'auto' is an audio format of today; then it was no format at all.
+        (("auto", "best", None, None), ("video", "auto", "auto", "best")),
+    ])
+    def test_translates_the_old_form(self, legacy, expected):
+        selection = format_catalog.from_legacy_selection(*legacy)
+        assert tuple(selection[k] for k in ("download_type", "codec", "format", "quality")) == expected
+
+    @pytest.mark.parametrize("old_format,old_quality", [
+        ("any", "best"), ("mp4", "1080"), ("any", "best_ios"), ("mp4", "audio"),
+        ("m4a", "192"), ("mp3", "320"), ("opus", "best"), ("wav", "best"), ("flac", "best"),
+        ("thumbnail", "best"), ("captions", "best"),
+    ])
+    def test_what_the_old_form_offered_is_valid_today(self, old_format, old_quality):
+        selection = format_catalog.from_legacy_selection(old_format, old_quality, "auto", "srt")
+        resolve_selection(
+            selection["download_type"], selection["codec"], selection["format"], selection["quality"])
+
+
 def test_per_field_checks():
     format_catalog.check_audio_tags('no_cover')
     format_catalog.check_subtitle_mode('auto_only')

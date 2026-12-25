@@ -240,6 +240,39 @@ def resolve_selection(download_type_id: str, codec: str, format_id: str, quality
     return codec, format_id, quality
 
 
+def from_legacy_selection(old_format, old_quality, video_codec, subtitle_format) -> dict:
+    """The selection that one made before ``download_type`` existed stands for.
+
+    BACKWARD COMPATIBILITY. Then ``format`` alone said what to download
+    (any/mp4/m4a/mp3/opus/wav/flac/thumbnail/captions), with ``video_codec``
+    and, for captions, ``subtitle_format`` beside it. Requests in that form
+    still arrive from old clients, and state files written then are still
+    read. Returns the download_type, codec, format and quality of today.
+    """
+    old_format = str(old_format or 'any').strip().lower()
+    old_quality = str(old_quality or 'best').strip().lower()
+    # 'auto' postdates the old form, where it never named an audio format.
+    if old_format in format_ids('audio') and old_format != 'auto':
+        return {'download_type': 'audio', 'codec': 'auto', 'format': old_format, 'quality': old_quality}
+    if old_format == 'thumbnail':
+        return {'download_type': 'thumbnail', 'codec': 'auto', 'format': 'jpg', 'quality': 'best'}
+    if old_format == 'captions':
+        return {
+            'download_type': 'captions',
+            'codec': 'auto',
+            'format': str(subtitle_format or 'srt').strip().lower(),
+            'quality': 'best',
+        }
+    # Otherwise a video; old_format is usually any or mp4.
+    if old_quality == 'audio':
+        # "Audio only" used to be a video quality; it gave an m4a.
+        return {'download_type': 'audio', 'codec': 'auto', 'format': 'm4a', 'quality': 'best'}
+    codec = str(video_codec or 'auto').strip().lower()
+    if old_quality == 'best_ios':
+        return {'download_type': 'video', 'codec': codec, 'format': 'ios', 'quality': 'best'}
+    return {'download_type': 'video', 'codec': codec, 'format': old_format, 'quality': old_quality}
+
+
 def check_audio_tags(audio_tags: str) -> None:
     _check('audio_tags', audio_tags, download_type('audio')['audio_tags'])
 

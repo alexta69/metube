@@ -1398,6 +1398,28 @@ class DownloadInfoSetstateTests(unittest.TestCase):
         self.assertEqual(di.download_type, "thumbnail")
         self.assertEqual(di.format, "jpg")
 
+    def test_an_old_record_is_read_as_the_same_request_would_be(self):
+        # The two used to be translated by separate copies of the rules, and
+        # differed: a stored thumbnail or captions download kept the video
+        # quality it was saved with, which no such download can have today.
+        import main
+
+        for old in (
+            {"format": "thumbnail", "quality": "1080", "video_codec": "h264"},
+            {"format": "captions", "quality": "720", "subtitle_format": "vtt"},
+            {"format": "any", "quality": "best_ios", "video_codec": "h265"},
+            {"format": "mp4", "quality": "audio", "video_codec": "auto"},
+            {"format": "mp3", "quality": "192"},
+        ):
+            with self.subTest(old=old):
+                di = DownloadInfo.__new__(DownloadInfo)
+                di.__setstate__(self._base_state(**old))
+                request = main._migrate_legacy_request(dict(old))
+                for field in ("download_type", "codec", "format", "quality"):
+                    self.assertEqual(getattr(di, field), request[field], field)
+                self.assertFalse(hasattr(di, "video_codec"))
+                self.assertFalse(hasattr(di, "subtitle_format"))
+
     def test_migrates_captions(self):
         state = self._base_state(format="captions", subtitle_format="vtt", quality="best")
         di = DownloadInfo.__new__(DownloadInfo)
