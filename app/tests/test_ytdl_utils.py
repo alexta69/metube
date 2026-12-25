@@ -790,7 +790,8 @@ def _capture_ytdl_params(download: Download) -> dict:
     fake_ydl.download.return_value = 0
     download.status_queue = types.SimpleNamespace(put=lambda _: None)
 
-    with patch('ytdl.install_socket_guard'), \
+    # setpgrp is for the download's own process: here it would move pytest.
+    with patch('ytdl.install_socket_guard'), patch('ytdl.os.setpgrp'), \
             patch.object(Download, '_make_youtube_dl', return_value=fake_ydl) as make:
         download._download()
 

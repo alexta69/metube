@@ -8,6 +8,8 @@ import socket
 import tempfile
 from pathlib import Path
 
+import pytest
+
 
 def _ensure_test_env() -> None:
     if os.environ.get("METUBE_TEST_ENV_READY"):
@@ -77,3 +79,26 @@ def _resolve_names_without_dns() -> None:
 
 _ensure_test_env()
 _resolve_names_without_dns()
+
+
+@pytest.fixture(autouse=True)
+def _stays_in_its_process_group():
+    """Fail a test that moves the test run into a process group of its own.
+
+    A download starts with ``os.setpgrp()``, so that a cancel can signal it
+    together with its children. A test that calls ``Download._download`` in
+    the test process, without patching that out, does it to pytest. Started
+    by a script or by make, pytest is then no longer in the terminal's
+    foreground group, and Ctrl-C does not reach it.
+    """
+    if not hasattr(os, "getpgrp"):
+        yield
+        return
+    group = os.getpgrp()
+    yield
+    if os.getpgrp() != group:
+        os.setpgid(0, group)
+        pytest.fail(
+            "this test moved the test process into its own process group: "
+            "patch ytdl.os.setpgrp where it calls Download._download itself"
+        )
