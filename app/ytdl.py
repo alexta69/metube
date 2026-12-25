@@ -1483,10 +1483,10 @@ class PersistentQueue:
         ]
 
     async def _save_dict_async(self):
-        # Serialize on the event loop -- it is pure CPU and sub-millisecond --
-        # and hand the finished payload to the writer thread. Serializing in the
-        # thread instead would have it walk live DownloadInfo objects while the
-        # loop mutates them.
+        # Serialize on the event loop -- it is pure CPU, about 5 ms for a
+        # thousand downloads -- and hand the finished payload to the writer
+        # thread. Serializing in the thread instead would have it walk live
+        # DownloadInfo objects while the loop mutates them.
         payload = {"items": self._serialize_items()}
         await asyncio.get_running_loop().run_in_executor(
             self._store_executor, self.store.save, payload)
@@ -1650,9 +1650,6 @@ class PersistentQueue:
                 except Exception:
                     self.dict[key] = old
                     raise
-
-    def empty(self):
-        return not bool(self.dict)
 
     def close(self):
         # wait=True so a write already in flight reaches disk before the

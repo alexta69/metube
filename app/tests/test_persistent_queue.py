@@ -56,7 +56,6 @@ class PersistentQueueTests(unittest.IsolatedAsyncioTestCase):
             await pq.put(dl)
             self.assertTrue(os.path.exists(path + ".json"))
             self.assertTrue(pq.exists("http://a.example"))
-            self.assertFalse(pq.empty())
             got = pq.get("http://a.example")
             self.assertEqual(got.info.url, "http://a.example")
             await pq.delete("http://a.example")
