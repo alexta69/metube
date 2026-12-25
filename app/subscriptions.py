@@ -242,6 +242,48 @@ def _entry_video_url(entry: dict) -> Optional[str]:
     return entry.get("webpage_url") or entry.get("url")
 
 
+# Some pages hold several videos under one address: an X post with two videos
+# comes back as a playlist whose entries all carry the post's own URL. Downloads
+# are keyed by URL, so each such entry gets this marker plus its 1-based position.
+_ITEM_MARKER_RE = re.compile(r"#metube-item=([1-9][0-9]{0,5})$")
+
+
+def split_item_url(url: str) -> tuple[str, Optional[int]]:
+    """Split a URL made by ``mark_shared_url_entries`` into (page URL, position)."""
+    match = _ITEM_MARKER_RE.search(url)
+    if match is None:
+        return url, None
+    return url[:match.start()], int(match.group(1))
+
+
+def entry_position(entry: dict, index: int) -> int:
+    """The entry's position on its page, which user ``playlist_items`` can shift."""
+    position = entry.get("playlist_index")
+    return position if isinstance(position, int) and position > 0 else index
+
+
+def mark_shared_url_entries(feed: dict, entries: list) -> None:
+    """Give videos that share their page's URL a distinct ``webpage_url`` each.
+
+    Only already-resolved videos at the feed's own address qualify: re-extracting
+    that address yields this same feed, so the position identifies the video.
+    A ``url`` entry repeated in a playlist is the same video twice, not a sibling.
+    """
+    page_url = feed.get("webpage_url")
+    if not page_url:
+        return
+    siblings = [
+        (index, entry) for index, entry in enumerate(entries, start=1)
+        if isinstance(entry, dict)
+        and (entry.get("_type") or "video") == "video"
+        and entry.get("webpage_url") == page_url
+    ]
+    if len({entry.get("id") for _, entry in siblings}) < 2:
+        return
+    for index, entry in siblings:
+        entry["webpage_url"] = f"{page_url}#metube-item={entry_position(entry, index)}"
+
+
 async def browse_playlist(
     config,
     url: str,
@@ -293,6 +335,7 @@ async def browse_playlist(
     if (info.get("_type") or "video") not in ("playlist", "channel"):
         return {"status": "error", "msg": VIDEO_ONLY_MSG}
 
+    mark_shared_url_entries(info, entries)
     items: list[dict] = []
     for entry in entries:
         if not isinstance(entry, dict):

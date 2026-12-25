@@ -30,7 +30,7 @@ from datetime import datetime
 from state_store import AtomicJsonStore, from_json_compatible, read_legacy_shelf, to_json_compatible
 from subscriptions import (
     _entry_id, _pot_provider_urls, annotate_feed_entry, closing_ydl, extraction_guard,
-    is_channel_extraction, unexpected_ytdl_error,
+    entry_position, is_channel_extraction, mark_shared_url_entries, split_item_url, unexpected_ytdl_error,
 )
 from url_guard import validate_url, install_socket_guard, download_proxies
 import ffmpeg_guard  # noqa: F401 -- importing it puts ffmpeg's connections behind the guard
@@ -1185,7 +1185,7 @@ class Download:
                     [(start, end)],
                 )
 
-            ret = self._make_youtube_dl(ytdl_params).download([self.info.url])
+            ret = self._make_youtube_dl(ytdl_params).download([split_item_url(self.info.url)[0]])
             if ret == 0:
                 self.status_queue.put({'status': 'finished'})
             else:
@@ -2075,6 +2075,12 @@ class DownloadQueue:
         if playlist_item_limit > 0:
             log.info(f'playlist limit is set. Processing only first {playlist_item_limit} entries')
             ytdl_options['playlistend'] = playlist_item_limit
+        item = split_item_url(dl.url)[1]
+        if item is not None:
+            # One of several videos on the page: fetch it alone.
+            ytdl_options.pop('playliststart', None)
+            ytdl_options.pop('playlistend', None)
+            ytdl_options['playlist_items'] = str(item)
         download = Download(dldirectory, self.__temp_dir_for(dldirectory), output, output_chapter, dl.quality, dl.format, ytdl_options, dl, allow_private=self.config.ALLOW_PRIVATE_ADDRESSES, state_dir=self.config.STATE_DIR)
         is_upcoming = (
             getattr(dl, 'live_status', None) == 'is_upcoming'
@@ -2173,7 +2179,7 @@ class DownloadQueue:
             # Supplemental output must never fail the add.
             log.warning(f'Could not write {etype} metadata files: {exc}')
 
-    async def __add_entry(self, entry, options: DownloadOptions, already, _add_gen=None, retry_entry=None):
+    async def __add_entry(self, entry, options: DownloadOptions, already, _add_gen=None, retry_entry=None, only_item=None):
         if not entry:
             return {'status': 'error', 'msg': "Invalid/empty data was given."}
 
@@ -2206,14 +2212,16 @@ class DownloadQueue:
             # Convert generator to list if needed (for len() and slicing operations)
             if isinstance(entries, types.GeneratorType):
                 entries = list(entries)
+            all_entries = entries
             total_entries = len(entries)
             log.info(f'{etype} detected with {total_entries} entries')
             await self.__write_feed_metadata(entry, etype, options)
             results = []
             playlist_item_limit = options.playlist_item_limit
-            if playlist_item_limit > 0:
+            if playlist_item_limit > 0 and only_item is None:
                 log.info(f'Item limit is set. Processing only first {playlist_item_limit} entries')
                 entries = entries[:playlist_item_limit]
+            mark_shared_url_entries(entry, all_entries)
             # One state write for the items, not one each (see deferred_saves).
             # Not around a playlist of playlists, though: each of those writes
             # its own feed files and saves its own items, and a block around
@@ -2222,6 +2230,8 @@ class DownloadQueue:
             nested = any(etr.get('_type') == 'playlist' and etr.get('entries') is not None for etr in entries)
             async with contextlib.nullcontext() if nested else target.deferred_saves():
                 for index, etr in enumerate(entries, start=1):
+                    if only_item is not None and entry_position(etr, index) != only_item:
+                        continue
                     if _add_gen is not None and self._add_generation != _add_gen:
                         log.info(f'Playlist add canceled after processing {len(already)} entries')
                         return {'status': 'ok', 'msg': f'Canceled - added {len(already)} items before cancel'}
@@ -2331,9 +2341,10 @@ class DownloadQueue:
             await self.__record_add_failure(url, url_error, options, retry_entry)
             return {'status': 'error', 'msg': url_error}
         extract_logger = _ExtractYtdlLogger()
+        page_url, only_item = split_item_url(url)
         try:
             entry = await bg_tasks.in_thread(
-                partial(self.__extract_info, url, options.ytdl_options_presets,
+                partial(self.__extract_info, page_url, options.ytdl_options_presets,
                         options.ytdl_options_overrides, extract_logger,
                         video_password=options.video_password),
             )
@@ -2354,7 +2365,14 @@ class DownloadQueue:
         retry_context = _compact_persisted_entry(retry_entry)
         if isinstance(entry, dict) and retry_context is not None:
             entry = {**entry, **copy.deepcopy(retry_context)}
-        return await self.__add_entry(entry, options, already, _add_gen, retry_entry)
+        if only_item is not None and entry.get('_type') == 'playlist':
+            entry['entries'] = list(entry.get('entries') or [])
+            if not any(entry_position(etr, index) == only_item
+                       for index, etr in enumerate(entry['entries'], start=1)):
+                msg = f'Video {only_item} is no longer on this page.'
+                await self.__record_add_failure(url, msg, options, retry_entry)
+                return {'status': 'error', 'msg': msg}
+        return await self.__add_entry(entry, options, already, _add_gen, retry_entry, only_item)
 
     async def retry(self, id):
         if not self.done.exists(id):
