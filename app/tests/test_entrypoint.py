@@ -28,9 +28,10 @@ DOCKERFILE = os.path.join(ROOT, "Dockerfile")
 _APP = """
 if [ "$1" = "-m" ]; then echo pip >> "$APP_LOG"; exit 0; fi
 first_run=true; [ -e "$APP_LOG" ] && first_run=false
+# Before "started" is logged: a test sends its signal as soon as it reads that.
+trap 'echo stop >> "$APP_LOG"; stopping=1' TERM
 echo started >> "$APP_LOG"
 if [ -n "$APP_UPDATES_FIRST" ] && [ "$first_run" = true ]; then exit 42; fi
-trap 'echo stop >> "$APP_LOG"; stopping=1' TERM
 while [ -z "$stopping" ]; do sleep 0.1; done
 sleep 0.5
 echo done >> "$APP_LOG"
@@ -72,14 +73,23 @@ def _stand_ins(tmp: str, python3: str = "exit 0", **env: str):
         "TEMP_DIR": downloads,
     }
     full_env.update(env)
-    # The script sends the token provider's output here, which creates the file.
+    # The script sends the token provider's output here, which creates the
+    # file or empties the one that is there: put back what this machine had.
     provider_log = "/tmp/bgutil-pot.log"
-    had_provider_log = os.path.exists(provider_log)
+    try:
+        with open(provider_log, "rb") as f:
+            provider_log_before = f.read()
+    except FileNotFoundError:
+        provider_log_before = None
     try:
         yield full_env
     finally:
-        if not had_provider_log and os.path.exists(provider_log):
-            os.remove(provider_log)
+        if provider_log_before is None:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(provider_log)
+        else:
+            with open(provider_log, "wb") as f:
+                f.write(provider_log_before)
 
 
 def _run_entrypoint(tmp: str, **env: str) -> list[list[str]]:

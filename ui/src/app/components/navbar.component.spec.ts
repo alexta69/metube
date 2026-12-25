@@ -15,6 +15,15 @@ describe('NavbarComponent', () => {
     updated: Subject<void>;
   };
   let prefersDark: boolean;
+  const matchMediaBefore = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+
+  afterEach(() => {
+    if (matchMediaBefore) {
+      Object.defineProperty(window, 'matchMedia', matchMediaBefore);
+    } else {
+      delete (window as { matchMedia?: unknown }).matchMedia;
+    }
+  });
 
   beforeEach(async () => {
     cookies = new Map();
@@ -28,6 +37,7 @@ describe('NavbarComponent', () => {
     };
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
+      configurable: true,
       value: () => ({ matches: prefersDark, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
     });
     await TestBed.configureTestingModule({
