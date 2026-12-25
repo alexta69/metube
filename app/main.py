@@ -810,18 +810,8 @@ class MetubeSubscriptionNotifier(SubscriptionNotifier):
         log.info("Subscription removed: %s", sub_id)
         await sio.emit('subscription_removed', serializer.encode(sub_id))
 
-    async def subscriptions_all(self, subs: list[SubscriptionInfo]):
-        await sio.emit('subscriptions_all', serializer.encode([s.to_public_dict() for s in subs]))
-
 
 submgr = SubscriptionManager(config, dqueue, MetubeSubscriptionNotifier())
-
-
-async def _shutdown_subscriptions(app):
-    submgr.close()
-
-
-app.on_cleanup.append(_shutdown_subscriptions)
 
 
 async def _subscription_loop_startup(app):

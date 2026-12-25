@@ -630,9 +630,6 @@ class SubscriptionNotifier:
     async def subscription_removed(self, sub_id: str) -> None:
         raise NotImplementedError
 
-    async def subscriptions_all(self, subs: list[SubscriptionInfo]) -> None:
-        raise NotImplementedError
-
 
 class SubscriptionManager:
     def __init__(self, config, download_queue, notifier: SubscriptionNotifier):
@@ -652,10 +649,6 @@ class SubscriptionManager:
         self._lock = asyncio.Lock()
         self._loop_task: Optional[asyncio.Task] = None
         self._load_all()
-
-    def close(self) -> None:
-        # No persistent shelf handle to close.
-        return
 
     def _normalize_url(self, url: str) -> str:
         return (url or "").strip()
@@ -1251,6 +1244,3 @@ class SubscriptionManager:
         if sub is None:
             return
         await self.notifier.subscription_updated(sub)
-
-    async def emit_all(self) -> None:
-        await self.notifier.subscriptions_all(self.list_all())

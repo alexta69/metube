@@ -59,9 +59,6 @@ class _Notifier:
     async def subscription_removed(self, sub_id):
         return None
 
-    async def subscriptions_all(self, subs):
-        return None
-
 
 def _create_legacy_shelf(path: str, record) -> None:
     with shelve.open(path, "c") as shelf:

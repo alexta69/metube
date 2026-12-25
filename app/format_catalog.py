@@ -181,10 +181,6 @@ def _find(choice: dict, id_: str):
     return next((o for o in choice['options'] if o['id'] == id_), None)
 
 
-def download_types() -> list[str]:
-    return option_ids(CATALOG['download_type'])
-
-
 def download_type(type_id: str) -> dict:
     found = _find(CATALOG['download_type'], type_id)
     if found is None:

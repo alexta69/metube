@@ -1,5 +1,4 @@
 import os
-import shutil
 import yt_dlp
 import collections
 import collections.abc
