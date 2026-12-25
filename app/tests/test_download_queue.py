@@ -1796,6 +1796,33 @@ async def test_feed_metadata_cannot_escape_the_download_directory(dq_env, feed, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("feed, field", [(_PLAYLIST_FEED, "title"), (_CHANNEL_FEED, "channel")])
+async def test_a_feed_title_cannot_point_its_items_outside_the_download_directory(dq_env, feed, field):
+    """The feed's title becomes the folder in each item's output template. It
+    comes from the site, so it is cleaned on the way in. The write guard would
+    still refuse such a download when it ran, but nothing checked that the
+    title was cleaned, and so that the item is queued with a folder it can be
+    downloaded into."""
+    dq_env.OUTPUT_TEMPLATE_PLAYLIST = "%(playlist_title)s/%(title)s.%(ext)s"
+    dq_env.OUTPUT_TEMPLATE_CHANNEL = "%(channel)s/%(title)s.%(ext)s"
+    hostile = {**feed, field: ".."}
+
+    dq = DownloadQueue(dq_env, AsyncMock())
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", _feed_extract(hostile)), \
+         patch.object(DownloadQueue, "_DownloadQueue__start_download", new=AsyncMock()):
+        result = await dq.add(hostile["webpage_url"], DownloadOptions(auto_start=False))
+
+    assert result["status"] == "ok"
+    downloads = [download for _key, download in dq.pending.items()]
+    assert downloads
+    base = os.path.realpath(dq_env.DOWNLOAD_DIR)
+    for download in downloads:
+        folder = os.path.realpath(os.path.join(base, os.path.dirname(download.output_template)))
+        assert folder != base, download.output_template
+        assert os.path.commonpath([base, folder]) == base, download.output_template
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("redirect", [False, True])
 async def test_feed_thumbnail_cannot_reach_internal_hosts(dq_env, redirect):
     """The feed-metadata pass runs in the main process and saves the thumbnail

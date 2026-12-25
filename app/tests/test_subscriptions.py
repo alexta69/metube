@@ -1402,6 +1402,58 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(mgr.list_all()[0].skip_subscriber_only)
 
 
+class SubscriptionUrlGuardTests(unittest.IsolatedAsyncioTestCase):
+    """A subscription's URL is fetched by the server, now and at every check,
+    so it gets the same check as a URL submitted for download."""
+
+    async def _subscribe(self, url, allow_private=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = _Config(tmp)
+            cfg.ALLOW_PRIVATE_ADDRESSES = allow_private
+            mgr = SubscriptionManager(cfg, _Queue(), _Notifier())
+            extract = MagicMock(return_value=(
+                {"_type": "channel", "title": "Channel"},
+                [{"id": "v1", "title": "One", "webpage_url": url + "/v1"}],
+            ))
+            with patch("subscriptions.extract_flat_playlist", extract):
+                result = await mgr.add_subscription(
+                    url,
+                    check_interval_minutes=60,
+                    download_type="video",
+                    codec="auto",
+                    format="any",
+                    quality="best",
+                    folder="",
+                    custom_name_prefix="",
+                    auto_start=True,
+                    playlist_item_limit=0,
+                    split_by_chapters=False,
+                    chapter_template="",
+                    subtitle_language="en",
+                    subtitle_mode="prefer_manual",
+                )
+            return result, extract, mgr.list_all()
+
+    async def test_an_internal_address_is_refused_before_anything_is_fetched(self):
+        for url in (
+            "http://127.0.0.1:18443/feed",
+            "http://[::1]:18443/feed",
+            "http://169.254.169.254/latest/meta-data/",
+            "file:///etc/passwd",
+        ):
+            with self.subTest(url=url):
+                result, extract, stored = await self._subscribe(url)
+                self.assertEqual(result["status"], "error")
+                extract.assert_not_called()
+                self.assertEqual(stored, [])
+
+    async def test_an_internal_address_is_accepted_where_the_operator_allows_it(self):
+        result, extract, stored = await self._subscribe("http://127.0.0.1:18443/feed", allow_private=True)
+        self.assertEqual(result["status"], "ok")
+        extract.assert_called_once()
+        self.assertEqual(len(stored), 1)
+
+
 class ExtractFlatPlaylistTests(unittest.TestCase):
     def _assert_guarded(self):
         import socket
@@ -1487,6 +1539,48 @@ class ExtractFlatPlaylistTests(unittest.TestCase):
 
         self.assertEqual(info.get("_type"), "playlist")
         self.assertEqual([entry["webpage_url"] for entry in entries], ["https://example.com/v1"])
+
+    def test_a_nested_collection_at_an_internal_address_is_not_followed(self):
+        """The nested URL comes from the remote listing, not from the user, and
+        the server would fetch it: it gets the same check as a submitted URL."""
+        root = "https://example.com/channel"
+        internal = "http://127.0.0.1:18443/internal"
+        extracted = []
+
+        class _FakeYDL:
+            def __init__(self, params):
+                self.params = params
+
+            def close(self):
+                pass
+
+            def extract_info(self, url, download=False):
+                extracted.append(url)
+                if url == root:
+                    return {
+                        "_type": "channel",
+                        "entries": [{"_type": "url", "ie_key": "YoutubeTab", "title": "Channel - Videos",
+                                     "url": internal, "webpage_url": internal}],
+                    }
+                return {
+                    "_type": "playlist",
+                    "entries": [{"_type": "url", "ie_key": "Youtube", "id": "v1", "title": "One",
+                                 "duration": 10, "webpage_url": internal + "/v1"}],
+                }
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("subscriptions.yt_dlp.YoutubeDL", _FakeYDL, create=True):
+            cfg = _Config(tmp)
+            _info, entries = extract_flat_playlist(cfg, root, 50)
+            self.assertEqual(extracted, [root])
+            self.assertEqual([e for e in entries if e.get("id")], [])
+
+            # Where the operator trusts the network, it is followed as any other.
+            extracted.clear()
+            cfg.ALLOW_PRIVATE_ADDRESSES = True
+            _info, entries = extract_flat_playlist(cfg, root, 50)
+            self.assertEqual(extracted, [root, internal])
+            self.assertEqual([e["id"] for e in entries], ["v1"])
 
     def test_extra_opts_applied_on_top_of_config_options(self):
         captured: dict = {}
