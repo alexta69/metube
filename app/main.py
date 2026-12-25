@@ -1189,26 +1189,9 @@ async def subscribe(request):
     result = await submgr.add_subscription(
         url,
         check_interval_minutes=cic,
-        download_type=options.download_type,
-        codec=options.codec,
-        format=options.format,
-        quality=options.quality,
-        folder=options.folder or '',
-        custom_name_prefix=options.custom_name_prefix,
-        auto_start=options.auto_start,
-        playlist_item_limit=options.playlist_item_limit,
-        split_by_chapters=options.split_by_chapters,
-        chapter_template=options.chapter_template,
-        subtitle_language=options.subtitle_language,
-        subtitle_mode=options.subtitle_mode,
-        ytdl_options_presets=list(options.ytdl_options_presets),
-        ytdl_options_overrides=options.ytdl_options_overrides,
-        sponsorblock=options.sponsorblock,
-        audio_tags=options.audio_tags,
+        options=options,
         title_regex=post.get('title_regex'),
         skip_subscriber_only=skip_subscriber_only,
-        clip_start=options.clip_start,
-        clip_end=options.clip_end,
     )
     return web.Response(text=serializer.encode(result))
 

@@ -429,8 +429,8 @@ async def test_subscribe_passes_clip_bounds(mock_dqueue, monkeypatch):
     resp = await main.subscribe(req)
     assert resp.status == 200
     kwargs = main.submgr.add_subscription.await_args.kwargs
-    assert kwargs["clip_start"] == pytest.approx(146.0)
-    assert kwargs["clip_end"] == pytest.approx(204.0)
+    assert kwargs["options"].clip_start == pytest.approx(146.0)
+    assert kwargs["options"].clip_end == pytest.approx(204.0)
 
 
 @pytest.mark.asyncio
@@ -441,7 +441,7 @@ async def test_subscribe_passes_sponsorblock(mock_dqueue, monkeypatch):
     )
     resp = await main.subscribe(req)
     assert resp.status == 200
-    assert main.submgr.add_subscription.await_args.kwargs["sponsorblock"] is True
+    assert main.submgr.add_subscription.await_args.kwargs["options"].sponsorblock is True
 
 
 @pytest.mark.asyncio
@@ -449,7 +449,7 @@ async def test_subscribe_defaults_sponsorblock_off(mock_dqueue, monkeypatch):
     monkeypatch.setattr(main.submgr, "add_subscription", AsyncMock(return_value={"status": "ok"}))
     req = _json_request({**_valid_video_add_body(), "check_interval_minutes": 60})
     await main.subscribe(req)
-    assert main.submgr.add_subscription.await_args.kwargs["sponsorblock"] is False
+    assert main.submgr.add_subscription.await_args.kwargs["options"].sponsorblock is False
 
 
 @pytest.mark.asyncio
@@ -518,7 +518,7 @@ async def test_subscribe_passes_audio_tags(mock_dqueue, monkeypatch):
     )
     resp = await main.subscribe(req)
     assert resp.status == 200
-    assert main.submgr.add_subscription.await_args.kwargs["audio_tags"] == "none"
+    assert main.submgr.add_subscription.await_args.kwargs["options"].audio_tags == "none"
 
 
 @pytest.mark.asyncio
@@ -527,8 +527,8 @@ async def test_subscribe_without_clip_fields_stores_none(mock_dqueue, monkeypatc
     req = _json_request({**_valid_video_add_body(), "check_interval_minutes": 60})
     await main.subscribe(req)
     kwargs = main.submgr.add_subscription.await_args.kwargs
-    assert kwargs["clip_start"] is None
-    assert kwargs["clip_end"] is None
+    assert kwargs["options"].clip_start is None
+    assert kwargs["options"].clip_end is None
 
 
 @pytest.mark.asyncio
@@ -543,8 +543,8 @@ async def test_subscribe_ignores_t_param_in_url(mock_dqueue, monkeypatch):
     req = _json_request({**body, "check_interval_minutes": 60})
     await main.subscribe(req)
     kwargs = main.submgr.add_subscription.await_args.kwargs
-    assert kwargs["clip_start"] is None
-    assert kwargs["clip_end"] is None
+    assert kwargs["options"].clip_start is None
+    assert kwargs["options"].clip_end is None
     # The timestamp is still stripped from the URL that gets stored.
     assert "t=90" not in main.submgr.add_subscription.await_args.args[0]
 
@@ -557,7 +557,7 @@ async def test_subscribe_explicit_clip_wins_over_t_param(mock_dqueue, monkeypatc
     req = _json_request({**body, "check_interval_minutes": 60})
     await main.subscribe(req)
     kwargs = main.submgr.add_subscription.await_args.kwargs
-    assert kwargs["clip_start"] == pytest.approx(30.0)
+    assert kwargs["options"].clip_start == pytest.approx(30.0)
 
 
 @pytest.mark.asyncio
@@ -1286,9 +1286,9 @@ async def test_subscribe_reads_string_booleans(mock_dqueue, monkeypatch):
     })
     await main.subscribe(req)
     kwargs = main.submgr.add_subscription.await_args.kwargs
-    assert kwargs["split_by_chapters"] is False
-    assert kwargs["auto_start"] is False
-    assert kwargs["sponsorblock"] is True
+    assert kwargs["options"].split_by_chapters is False
+    assert kwargs["options"].auto_start is False
+    assert kwargs["options"].sponsorblock is True
 
 
 @pytest.mark.asyncio

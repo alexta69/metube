@@ -400,31 +400,15 @@ class SubscriptionInfo:
     url: str
     enabled: bool = True
     check_interval_minutes: int = 60
-    download_type: str = "video"
-    codec: str = "auto"
-    format: str = "any"
-    quality: str = "best"
-    folder: str = ""
-    custom_name_prefix: str = ""
-    auto_start: bool = True
-    playlist_item_limit: int = 0
-    split_by_chapters: bool = False
-    sponsorblock: bool = False
-    audio_tags: str = "with_cover"
-    chapter_template: str = ""
-    subtitle_language: str = "en"
-    subtitle_mode: str = "prefer_manual"
-    ytdl_options_presets: list[str] = field(default_factory=list)
-    ytdl_options_overrides: dict[str, Any] = field(default_factory=dict)
+    # What every video the subscription queues is downloaded with: the same
+    # one value a download request carries, so an option added to
+    # DownloadOptions is kept, stored and applied here with no further code.
+    # A clip range in it applies to every video, which is only sensible for
+    # channels with a consistent format (a standing intro, a fixed sponsor
+    # read); left unset, videos download whole.
+    options: DownloadOptions = field(default_factory=DownloadOptions)
     title_regex: str = ""
     skip_subscriber_only: bool = False
-    # A fixed range applied to every video the subscription downloads. Only
-    # sensible for channels with a consistent format (a standing intro, a fixed
-    # sponsor read); left unset, videos download whole. Old stored records
-    # predate these fields and take the defaults — _from_stored filters by
-    # field name, so nothing needs migrating.
-    clip_start: Optional[float] = None
-    clip_end: Optional[float] = None
     last_checked: Optional[float] = None
     seen_ids: list[str] = field(default_factory=list)
     error: Optional[str] = None
@@ -433,29 +417,6 @@ class SubscriptionInfo:
     def seen_set(self) -> set[str]:
         return set(self.seen_ids)
 
-    def download_options(self) -> DownloadOptions:
-        """The options every video this subscription queues is downloaded with."""
-        return DownloadOptions(
-            download_type=self.download_type,
-            codec=self.codec,
-            format=self.format,
-            quality=self.quality,
-            folder=self.folder or None,
-            custom_name_prefix=self.custom_name_prefix,
-            playlist_item_limit=self.playlist_item_limit,
-            auto_start=self.auto_start,
-            split_by_chapters=self.split_by_chapters,
-            chapter_template=self.chapter_template or None,
-            subtitle_language=self.subtitle_language,
-            subtitle_mode=self.subtitle_mode,
-            ytdl_options_presets=self.ytdl_options_presets,
-            ytdl_options_overrides=self.ytdl_options_overrides,
-            clip_start=self.clip_start,
-            clip_end=self.clip_end,
-            sponsorblock=self.sponsorblock,
-            audio_tags=self.audio_tags,
-        )
-
     def to_public_dict(self) -> dict:
         return {
             "id": self.id,
@@ -463,19 +424,50 @@ class SubscriptionInfo:
             "url": self.url,
             "enabled": self.enabled,
             "check_interval_minutes": self.check_interval_minutes,
-            "download_type": self.download_type,
-            "codec": self.codec,
-            "format": self.format,
-            "quality": self.quality,
-            "folder": self.folder,
+            "download_type": self.options.download_type,
+            "codec": self.options.codec,
+            "format": self.options.format,
+            "quality": self.options.quality,
+            "folder": self.options.folder or "",
             "title_regex": self.title_regex,
             "skip_subscriber_only": self.skip_subscriber_only,
-            "clip_start": self.clip_start,
-            "clip_end": self.clip_end,
+            "clip_start": self.options.clip_start,
+            "clip_end": self.options.clip_end,
             "last_checked": self.last_checked,
             "seen_count": len(self.seen_ids),
             "error": self.error,
         }
+
+
+# The options a subscription does not keep. The password is a secret that is
+# never written to disk, and a subscription outlives the session it was typed in.
+_OPTIONS_NOT_KEPT = frozenset({"video_password"})
+_OPTION_FIELDS = tuple(f.name for f in fields(DownloadOptions) if f.name not in _OPTIONS_NOT_KEPT)
+# Stored as "" where DownloadOptions has None, as subscriptions always stored them.
+_OPTIONS_STORED_BLANK = ("folder", "chapter_template")
+
+
+def _kept_options(options: DownloadOptions) -> DownloadOptions:
+    """*options* as a subscription keeps them: without what it does not keep."""
+    return options.replace(**{name: None for name in _OPTIONS_NOT_KEPT})
+
+
+def _options_to_record(options: DownloadOptions) -> dict[str, Any]:
+    record = {name: getattr(options, name) for name in _OPTION_FIELDS}
+    for name in _OPTIONS_STORED_BLANK:
+        record[name] = record[name] or ""
+    record["ytdl_options_presets"] = list(options.ytdl_options_presets)
+    return record
+
+
+def _options_from_record(record: dict[str, Any]) -> DownloadOptions:
+    """The options in a stored record. A field the record lacks, because it was
+    written before the option existed, takes the option's default."""
+    values = {name: record[name] for name in _OPTION_FIELDS if name in record}
+    for name in _OPTIONS_STORED_BLANK:
+        if name in values:
+            values[name] = values[name] or None
+    return DownloadOptions(**values)
 
 
 def _subscription_to_record(sub: SubscriptionInfo) -> dict[str, Any]:
@@ -485,26 +477,9 @@ def _subscription_to_record(sub: SubscriptionInfo) -> dict[str, Any]:
         "url": sub.url,
         "enabled": sub.enabled,
         "check_interval_minutes": sub.check_interval_minutes,
-        "download_type": sub.download_type,
-        "codec": sub.codec,
-        "format": sub.format,
-        "quality": sub.quality,
-        "folder": sub.folder,
-        "custom_name_prefix": sub.custom_name_prefix,
-        "auto_start": sub.auto_start,
-        "playlist_item_limit": sub.playlist_item_limit,
-        "split_by_chapters": sub.split_by_chapters,
-        "sponsorblock": sub.sponsorblock,
-        "audio_tags": sub.audio_tags,
-        "chapter_template": sub.chapter_template,
-        "subtitle_language": sub.subtitle_language,
-        "subtitle_mode": sub.subtitle_mode,
-        "ytdl_options_presets": list(sub.ytdl_options_presets),
-        "ytdl_options_overrides": sub.ytdl_options_overrides,
+        **_options_to_record(sub.options),
         "title_regex": sub.title_regex,
         "skip_subscriber_only": sub.skip_subscriber_only,
-        "clip_start": sub.clip_start,
-        "clip_end": sub.clip_end,
         "last_checked": sub.last_checked,
         "seen_ids": list(sub.seen_ids),
         "error": sub.error,
@@ -530,12 +505,15 @@ def _normalize_subscription_record(rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _subscription_from_record(record: Any) -> Optional[SubscriptionInfo]:
-    field_names = {f.name for f in fields(SubscriptionInfo)}
+    own_fields = {f.name for f in fields(SubscriptionInfo)} - {"options"}
     if isinstance(record, dict):
         try:
             normalized = _normalize_subscription_record(dict(record))
-            return SubscriptionInfo(**{k: v for k, v in normalized.items() if k in field_names})
-        except TypeError:
+            return SubscriptionInfo(
+                options=_options_from_record(normalized),
+                **{k: v for k, v in normalized.items() if k in own_fields},
+            )
+        except (TypeError, ValueError):
             return None
     return None
 
@@ -706,11 +684,7 @@ class SubscriptionManager:
                 raise
             return cur
 
-    def _scan_extra_opts(
-        self,
-        ytdl_options_presets: Optional[list[str]],
-        ytdl_options_overrides: Optional[dict[str, Any]],
-    ) -> dict[str, Any]:
+    def _scan_extra_opts(self, options: DownloadOptions) -> dict[str, Any]:
         """Merge configured presets (in order) with per-subscription overrides.
 
         Applied on top of the global YTDL_OPTIONS when scanning a
@@ -720,7 +694,7 @@ class SubscriptionManager:
         is already spread into the scan params by ``_build_ydl_params``.)
         """
         return merge_ytdl_option_layers(
-            ytdl_options_presets, ytdl_options_overrides, self.config.YTDL_OPTIONS_PRESETS,
+            options.ytdl_options_presets, options.ytdl_options_overrides, self.config.YTDL_OPTIONS_PRESETS,
             allow_overrides=self.config.ALLOW_YTDL_OPTIONS_OVERRIDES,
         )
 
@@ -812,37 +786,21 @@ class SubscriptionManager:
         url: str,
         *,
         check_interval_minutes: int,
-        download_type: str,
-        codec: str,
-        format: str,
-        quality: str,
-        folder: str,
-        custom_name_prefix: str,
-        auto_start: bool,
-        playlist_item_limit: int,
-        split_by_chapters: bool,
-        chapter_template: str,
-        subtitle_language: str,
-        subtitle_mode: str,
-        ytdl_options_presets: Optional[list[str]] = None,
-        ytdl_options_overrides: Optional[dict[str, Any]] = None,
-        sponsorblock: bool = False,
-        audio_tags: str = "with_cover",
+        options: DownloadOptions,
         title_regex: Any = None,
         skip_subscriber_only: Any = None,
-        clip_start: Optional[float] = None,
-        clip_end: Optional[float] = None,
     ) -> dict:
         url = self._normalize_url(url)
         if not url:
             return {"status": "error", "msg": "Missing URL"}
+        options = _kept_options(options)
         # SSRF guard: block non-http(s) schemes and internal/metadata hosts
         # before yt-dlp fetches the feed. May do a DNS lookup, so run off-loop.
         # The scan's own options pick the proxy, so a feed fetched through one
         # is not resolved here — see validate_url.
         proxies = download_proxies({
             **self.config.YTDL_OPTIONS,
-            **self._scan_extra_opts(ytdl_options_presets, ytdl_options_overrides),
+            **self._scan_extra_opts(options),
         })
         url_error = await asyncio.get_running_loop().run_in_executor(
             None, partial(validate_url, url,
@@ -871,7 +829,7 @@ class SubscriptionManager:
 
         try:
             scan_first = self.config.SUBSCRIPTION_SCAN_PLAYLIST_END
-            scan_extra_opts = self._scan_extra_opts(ytdl_options_presets, ytdl_options_overrides)
+            scan_extra_opts = self._scan_extra_opts(options)
             try:
                 info, entries = await asyncio.get_running_loop().run_in_executor(
                     None,
@@ -913,26 +871,9 @@ class SubscriptionManager:
                 url=url,
                 enabled=True,
                 check_interval_minutes=max(1, int(check_interval_minutes)),
-                download_type=download_type,
-                codec=codec,
-                format=format,
-                quality=quality,
-                folder=folder or "",
-                custom_name_prefix=custom_name_prefix or "",
-                auto_start=bool(auto_start),
-                playlist_item_limit=int(playlist_item_limit),
-                split_by_chapters=bool(split_by_chapters),
-                sponsorblock=bool(sponsorblock),
-                audio_tags=audio_tags,
-                chapter_template=chapter_template or "",
-                subtitle_language=subtitle_language,
-                subtitle_mode=subtitle_mode,
-                ytdl_options_presets=list(ytdl_options_presets or []),
-                ytdl_options_overrides=dict(ytdl_options_overrides or {}),
+                options=options,
                 title_regex=title_regex_stored,
                 skip_subscriber_only=skip_so,
-                clip_start=clip_start,
-                clip_end=clip_end,
                 last_checked=time.time(),
                 seen_ids=list(dict.fromkeys(all_ids)),
                 error=None,
@@ -1045,7 +986,7 @@ class SubscriptionManager:
             if validated_folder is not None:
                 # Applies to future downloads only; files already downloaded
                 # stay where they are.
-                sub.folder = validated_folder
+                sub.options = sub.options.replace(folder=validated_folder or None)
             if validated_tr is not None:
                 sub.title_regex = validated_tr
             if skip_so_set:
@@ -1108,7 +1049,7 @@ class SubscriptionManager:
         # ytdl_options_presets/overrides are set at subscription creation and
         # never mutated afterwards (update_subscription doesn't allow it), so
         # reading them off `sub` here without holding the lock is safe.
-        scan_extra_opts = self._scan_extra_opts(sub.ytdl_options_presets, sub.ytdl_options_overrides)
+        scan_extra_opts = self._scan_extra_opts(sub.options)
         log.info("Checking subscription: %s", sub.name)
         try:
             info, entries = await asyncio.get_running_loop().run_in_executor(
@@ -1155,7 +1096,7 @@ class SubscriptionManager:
             seen_ids_snapshot = list(cur.seen_ids)
             # A snapshot: the queueing below runs without the lock, and an
             # edit made meanwhile applies from the next check on.
-            options = cur.download_options()
+            options = cur.options
             dl_title_regex = cur.title_regex or ""
             dl_skip_subscriber_only = bool(cur.skip_subscriber_only)
 

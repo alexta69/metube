@@ -174,10 +174,11 @@ these pieces — the last three are the ones commonly missed:
 5. UI form control + `SettingsStore` persistence in `ui/src/app/app.ts` / `app.html`, and
    the payload in `downloads.service.ts` (plus its spec).
 6. The redownload path in `app.ts`, so retries carry the option.
-7. If the option makes sense for unattended downloads: threading through
-   `app/subscriptions.py` (`SubscriptionInfo` field, serializer, add/update
-   routes, `SubscriptionInfo.download_options()`) — or a note in the PR that it's deliberately
-   direct-downloads-only.
+7. Subscriptions need no code: a subscription keeps the whole `DownloadOptions`
+   of its request and stores one key per option, so the option applies to
+   every video it queues. Add the new key to the stored-form test in
+   `test_subscriptions.py`. If the option must not be kept by subscriptions,
+   name it in `_OPTIONS_NOT_KEPT` in `app/subscriptions.py` and say so in the PR.
 
 ## Security invariants
 

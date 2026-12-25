@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import subscriptions
+from download_options import DownloadOptions
 from subscriptions import (
     NO_ENTRIES_MSG,
     VIDEO_ONLY_MSG,
@@ -87,6 +88,71 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 any(name.startswith("subscriptions.json.invalid.") for name in os.listdir(tmp))
             )
 
+    # Every field of a stored subscription, none at its default.
+    _STORED = {
+        "id": "s1", "name": "Channel", "url": "https://example.com/c", "enabled": False,
+        "check_interval_minutes": 15, "download_type": "audio", "codec": "auto", "format": "mp3",
+        "quality": "192", "folder": "music/channel", "custom_name_prefix": "pre", "auto_start": False,
+        "playlist_item_limit": 5, "split_by_chapters": True, "sponsorblock": True,
+        "audio_tags": "no_cover", "chapter_template": "%(section_title)s.%(ext)s",
+        "subtitle_language": "de", "subtitle_mode": "auto_only", "ytdl_options_presets": ["A", "B"],
+        "ytdl_options_overrides": {"ratelimit": 1000, "nested": {"a": [1, 2]}},
+        "title_regex": "^Ep", "skip_subscriber_only": True, "clip_start": 10.0, "clip_end": 95.5,
+        "last_checked": 1766000000.5, "seen_ids": ["a", "b"], "error": "boom",
+    }
+
+    def test_the_stored_form_is_flat_and_unchanged(self):
+        # A subscription holds its download options as one DownloadOptions,
+        # but the state file keeps one key per option, as it always has: a
+        # file written by an older version loads, and an older version reads
+        # a file written by this one. An option added to DownloadOptions adds
+        # its key here.
+        sub = subscriptions._subscription_from_record(self._STORED)
+        self.assertEqual(subscriptions._subscription_to_record(sub), self._STORED)
+        self.assertEqual(sub.options, DownloadOptions(
+            download_type="audio", format="mp3", quality="192", folder="music/channel",
+            custom_name_prefix="pre", playlist_item_limit=5, auto_start=False, split_by_chapters=True,
+            chapter_template="%(section_title)s.%(ext)s", subtitle_language="de",
+            subtitle_mode="auto_only", ytdl_options_presets=["A", "B"],
+            ytdl_options_overrides={"ratelimit": 1000, "nested": {"a": [1, 2]}},
+            clip_start=10.0, clip_end=95.5, sponsorblock=True, audio_tags="no_cover",
+        ))
+
+    def test_a_record_from_before_an_option_existed_takes_its_default(self):
+        sub = subscriptions._subscription_from_record({"id": "s", "name": "N", "url": "https://example.com/n"})
+        self.assertEqual(sub.options, DownloadOptions())
+        record = subscriptions._subscription_to_record(sub)
+        self.assertEqual(set(record), set(self._STORED))
+        # No folder and no chapter template are stored as "", not as null.
+        self.assertEqual((record["folder"], record["chapter_template"]), ("", ""))
+
+    def test_every_download_option_is_stored_or_named_as_not_kept(self):
+        import dataclasses
+        stored = set(subscriptions._subscription_to_record(
+            subscriptions._subscription_from_record(self._STORED)))
+        for option in dataclasses.fields(DownloadOptions):
+            with self.subTest(option=option.name):
+                self.assertNotEqual(option.name in stored, option.name in subscriptions._OPTIONS_NOT_KEPT)
+
+    async def test_a_password_sent_with_a_subscription_is_not_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = SubscriptionManager(_Config(tmp), _Queue(), _Notifier())
+            with patch(
+                "subscriptions.extract_flat_playlist",
+                return_value=({"_type": "channel", "title": "Channel"}, []),
+            ):
+                result = await mgr.add_subscription(
+                    "https://example.com/channel",
+                    check_interval_minutes=60,
+                    options=DownloadOptions(video_password="hunter2", quality="720"),
+                )
+            self.assertEqual(result["status"], "ok")
+            sub = mgr.list_all()[0]
+            self.assertIsNone(sub.options.video_password)
+            self.assertEqual(sub.options.quality, "720")
+            with open(os.path.join(tmp, "subscriptions.json"), encoding="utf-8") as f:
+                self.assertNotIn("hunter2", f.read())
+
     def test_load_rewrites_old_json_and_trims_seen_ids(self):
         with tempfile.TemporaryDirectory() as tmp:
             json_path = os.path.join(tmp, "subscriptions.json")
@@ -159,18 +225,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                         await mgr.add_subscription(
                             "https://example.com/channel",
                             check_interval_minutes=60,
-                            download_type="video",
-                            codec="auto",
-                            format="any",
-                            quality="best",
-                            folder="",
-                            custom_name_prefix="",
-                            auto_start=True,
-                            playlist_item_limit=0,
-                            split_by_chapters=False,
-                            chapter_template="",
-                            subtitle_language="en",
-                            subtitle_mode="prefer_manual",
+                            options=DownloadOptions(),
                         )
 
             self.assertEqual(mgr.list_all(), [])
@@ -195,18 +250,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
 
             assert result["status"] == "ok"
@@ -246,18 +290,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
 
             self.assertEqual(result["status"], "ok")
@@ -286,18 +319,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
                 queue.fail = True
                 await mgr.check_now([result["subscription"]["id"]])
@@ -324,18 +346,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
                 before = time.time()
                 await mgr.check_now([result["subscription"]["id"]])
@@ -355,18 +366,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             self.assertEqual(result["status"], "error")
             self.assertIn("has no attribute 'strip'", result["msg"])
@@ -397,18 +397,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
                 queue.fail = True
                 await mgr.check_now([result["subscription"]["id"]])
@@ -441,18 +430,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
                 await mgr.check_now([result["subscription"]["id"]])
 
@@ -488,24 +466,11 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    clip_start=30.0,
-                    clip_end=90.0,
+                    options=DownloadOptions(clip_start=30.0, clip_end=90.0),
                 )
                 sub_id = result["subscription"]["id"]
-                self.assertEqual(mgr.get(sub_id).clip_start, 30.0)
-                self.assertEqual(mgr.get(sub_id).clip_end, 90.0)
+                self.assertEqual(mgr.get(sub_id).options.clip_start, 30.0)
+                self.assertEqual(mgr.get(sub_id).options.clip_end, 90.0)
                 await mgr.check_now([sub_id])
 
             self.assertEqual(len(queue.entries), 1)
@@ -521,16 +486,18 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             mgr = SubscriptionManager(cfg, queue, _Notifier())
             sub_id = await self._add_one_subscription(mgr)
             # Records written before these fields existed simply take the defaults.
-            self.assertIsNone(mgr.get(sub_id).clip_start)
-            self.assertIsNone(mgr.get(sub_id).clip_end)
+            self.assertIsNone(mgr.get(sub_id).options.clip_start)
+            self.assertIsNone(mgr.get(sub_id).options.clip_end)
 
-            mgr.get(sub_id).clip_start = 12.5
+            sub = mgr.get(sub_id)
+
+            sub.options = sub.options.replace(clip_start=12.5)
             async with mgr._lock:
                 mgr._save_locked()
 
             reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
-            self.assertEqual(reloaded.get(sub_id).clip_start, 12.5)
-            self.assertIsNone(reloaded.get(sub_id).clip_end)
+            self.assertEqual(reloaded.get(sub_id).options.clip_start, 12.5)
+            self.assertIsNone(reloaded.get(sub_id).options.clip_end)
 
     async def test_check_now_applies_subscription_sponsorblock(self):
         """Subscriptions download unattended, so the sponsor-segment removal has
@@ -558,22 +525,10 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    sponsorblock=True,
+                    options=DownloadOptions(sponsorblock=True),
                 )
                 sub_id = result["subscription"]["id"]
-                self.assertTrue(mgr.get(sub_id).sponsorblock)
+                self.assertTrue(mgr.get(sub_id).options.sponsorblock)
                 await mgr.check_now([sub_id])
 
             self.assertEqual(len(queue.entries), 1)
@@ -586,14 +541,16 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             mgr = SubscriptionManager(cfg, _Queue(), _Notifier())
             sub_id = await self._add_one_subscription(mgr)
             # Records written before the field existed simply take the default.
-            self.assertFalse(mgr.get(sub_id).sponsorblock)
+            self.assertFalse(mgr.get(sub_id).options.sponsorblock)
 
-            mgr.get(sub_id).sponsorblock = True
+            sub = mgr.get(sub_id)
+
+            sub.options = sub.options.replace(sponsorblock=True)
             async with mgr._lock:
                 mgr._save_locked()
 
             reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
-            self.assertTrue(reloaded.get(sub_id).sponsorblock)
+            self.assertTrue(reloaded.get(sub_id).options.sponsorblock)
 
     async def test_check_now_applies_subscription_audio_tags(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -619,19 +576,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="audio",
-                    codec="auto",
-                    format="auto",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    audio_tags="none",
+                    options=DownloadOptions(download_type="audio", format="auto", audio_tags="none"),
                 )
                 sub_id = result["subscription"]["id"]
                 await mgr.check_now([sub_id])
@@ -646,14 +591,16 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             mgr = SubscriptionManager(cfg, _Queue(), _Notifier())
             sub_id = await self._add_one_subscription(mgr)
             # Records written before the field existed simply take the default.
-            self.assertEqual(mgr.get(sub_id).audio_tags, "with_cover")
+            self.assertEqual(mgr.get(sub_id).options.audio_tags, "with_cover")
 
-            mgr.get(sub_id).audio_tags = "no_cover"
+            sub = mgr.get(sub_id)
+
+            sub.options = sub.options.replace(audio_tags="no_cover")
             async with mgr._lock:
                 mgr._save_locked()
 
             reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
-            self.assertEqual(reloaded.get(sub_id).audio_tags, "no_cover")
+            self.assertEqual(reloaded.get(sub_id).options.audio_tags, "no_cover")
 
     async def test_check_now_queues_subscriber_only_when_skip_disabled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -684,18 +631,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     skip_subscriber_only=False,
                 )
                 self.assertFalse(mgr.list_all()[0].skip_subscriber_only)
@@ -735,18 +671,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     skip_subscriber_only=True,
                 )
                 self.assertTrue(mgr.list_all()[0].skip_subscriber_only)
@@ -772,18 +697,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
 
             sub_id = result["subscription"]["id"]
@@ -806,18 +720,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
 
             sub_id = result["subscription"]["id"]
@@ -848,18 +751,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     title_regex="[",
                 )
             self.assertEqual(result["status"], "error")
@@ -880,18 +772,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     title_regex="EPISODE",
                 )
             self.assertEqual(result["status"], "ok")
@@ -934,18 +815,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     title_regex="EPISODE",
                 )
                 await mgr.check_now([result["subscription"]["id"]])
@@ -984,18 +854,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                     title_regex="EPISODE",
                 )
                 queue.fail = True
@@ -1019,18 +878,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             sub_id = result["subscription"]["id"]
             upd = await mgr.update_subscription(sub_id, {"title_regex": "("})
@@ -1051,18 +899,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             sub_id = result["subscription"]["id"]
             upd = await mgr.update_subscription(sub_id, {"title_regex": "foo|bar"})
@@ -1081,18 +918,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             result = await mgr.add_subscription(
                 "https://example.com/playlist?list=UULFabc",
                 check_interval_minutes=60,
-                download_type="video",
-                codec="auto",
-                format="any",
-                quality="best",
-                folder="",
-                custom_name_prefix="",
-                auto_start=True,
-                playlist_item_limit=0,
-                split_by_chapters=False,
-                chapter_template="",
-                subtitle_language="en",
-                subtitle_mode="prefer_manual",
+                options=DownloadOptions(),
             )
         return result["subscription"]["id"]
 
@@ -1146,12 +972,12 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             mgr = SubscriptionManager(_Config(tmp), _Queue(), _Notifier())
             sub_id = await self._add_one_subscription(mgr)
-            self.assertEqual(mgr.list_all()[0].folder, "")
+            self.assertIsNone(mgr.list_all()[0].options.folder)
 
             upd = await mgr.update_subscription(sub_id, {"folder": "  channels/jane  "})
             self.assertEqual(upd["status"], "ok")
             self.assertEqual(upd["subscription"]["folder"], "channels/jane")
-            self.assertEqual(mgr.list_all()[0].folder, "channels/jane")
+            self.assertEqual(mgr.list_all()[0].options.folder, "channels/jane")
 
     async def test_update_subscription_folder_survives_reload(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1161,7 +987,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             await mgr.update_subscription(sub_id, {"folder": "archive"})
 
             reloaded = SubscriptionManager(cfg, _Queue(), _Notifier())
-            self.assertEqual(reloaded.get(sub_id).folder, "archive")
+            self.assertEqual(reloaded.get(sub_id).options.folder, "archive")
 
     async def test_update_subscription_clears_folder(self):
         # An empty folder is valid and means the base download directory.
@@ -1172,7 +998,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
 
             upd = await mgr.update_subscription(sub_id, {"folder": "   "})
             self.assertEqual(upd["status"], "ok")
-            self.assertEqual(mgr.list_all()[0].folder, "")
+            self.assertIsNone(mgr.list_all()[0].options.folder)
 
     async def test_update_subscription_rejects_unusable_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1192,7 +1018,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             for bad in bad_values:
                 upd = await mgr.update_subscription(sub_id, {"folder": bad})
                 self.assertEqual(upd["status"], "error", f"expected {bad!r} to be rejected")
-                self.assertEqual(mgr.list_all()[0].folder, "keep")
+                self.assertEqual(mgr.list_all()[0].options.folder, "keep")
 
     async def test_update_subscription_folder_leaves_other_fields_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1204,7 +1030,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             await mgr.update_subscription(sub_id, {"folder": "only/this"})
 
             after = mgr.get(sub_id)
-            self.assertEqual(after.folder, "only/this")
+            self.assertEqual(after.options.folder, "only/this")
             self.assertEqual(after.name, name)
             self.assertEqual(after.check_interval_minutes, interval)
             self.assertEqual(after.enabled, enabled)
@@ -1223,18 +1049,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             sub_id = result["subscription"]["id"]
             self.assertFalse(mgr.list_all()[0].skip_subscriber_only)
@@ -1257,18 +1072,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             sub_id = result["subscription"]["id"]
             upd = await mgr.update_subscription(sub_id, {"skip_subscriber_only": "maybe"})
@@ -1377,18 +1181,7 @@ class SubscriptionUrlGuardTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     url,
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             return result, extract, mgr.list_all()
 
@@ -1594,20 +1387,10 @@ class SubscriptionScanExtraOptsTests(unittest.IsolatedAsyncioTestCase):
                 await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    ytdl_options_presets=["mypreset"],
-                    ytdl_options_overrides={"extra": "override"},
+                    options=DownloadOptions(
+                        ytdl_options_presets=["mypreset"],
+                        ytdl_options_overrides={"extra": "override"},
+                    ),
                 )
 
         self.assertTrue(captured_params)
@@ -1634,19 +1417,7 @@ class SubscriptionScanExtraOptsTests(unittest.IsolatedAsyncioTestCase):
                 await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    ytdl_options_overrides={"allow_playlist_files": True},
+                    options=DownloadOptions(ytdl_options_overrides={"allow_playlist_files": True}),
                 )
 
         self.assertTrue(captured_params)
@@ -1669,19 +1440,7 @@ class SubscriptionScanExtraOptsTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    ytdl_options_presets=["mypreset"],
+                    options=DownloadOptions(ytdl_options_presets=["mypreset"]),
                 )
             sub_id = result["subscription"]["id"]
 
@@ -1717,19 +1476,7 @@ class SubscriptionScanExtraOptsTests(unittest.IsolatedAsyncioTestCase):
                 await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
-                    ytdl_options_presets=["mypreset"],
+                    options=DownloadOptions(ytdl_options_presets=["mypreset"]),
                 )
 
         self.assertTrue(captured_params)
@@ -1766,18 +1513,7 @@ class SubscriptionFeedContextTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/feed",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
                 await mgr.check_now([result["subscription"]["id"]])
         return [entry for entry, _, _ in queue.entries]
@@ -1999,18 +1735,7 @@ class SubscriptionEventLoopTests(unittest.IsolatedAsyncioTestCase):
                 result = await mgr.add_subscription(
                     "https://example.com/channel",
                     check_interval_minutes=60,
-                    download_type="video",
-                    codec="auto",
-                    format="any",
-                    quality="best",
-                    folder="",
-                    custom_name_prefix="",
-                    auto_start=True,
-                    playlist_item_limit=0,
-                    split_by_chapters=False,
-                    chapter_template="",
-                    subtitle_language="en",
-                    subtitle_mode="prefer_manual",
+                    options=DownloadOptions(),
                 )
             sub_id = result["subscription"]["id"]
 
@@ -2118,7 +1843,8 @@ class SubscriptionOverridesGateTests(unittest.TestCase):
             cfg.ALLOW_YTDL_OPTIONS_OVERRIDES = allowed
             cfg.YTDL_OPTIONS_PRESETS = {"Configured": {"writesubtitles": True}}
             mgr = SubscriptionManager(cfg, _Queue(), _Notifier())
-            return mgr._scan_extra_opts(["Configured", "Removed"], {"ratelimit": 1234})
+            return mgr._scan_extra_opts(DownloadOptions(
+                ytdl_options_presets=["Configured", "Removed"], ytdl_options_overrides={"ratelimit": 1234}))
 
     def test_overrides_dropped_while_disallowed(self):
         self.assertEqual(self._scan_opts(False), {"writesubtitles": True})
