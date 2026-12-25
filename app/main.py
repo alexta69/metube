@@ -17,6 +17,7 @@ import math
 import mimetypes
 import pathlib
 import re
+import signal
 import time
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 from watchfiles import awatch
@@ -32,9 +33,46 @@ log = logging.getLogger('main')
 
 _NIGHTLY_TIME_RE = re.compile(r'^([01]\d|2[0-3]):[0-5]\d$')
 _RESTART_FOR_UPDATE = False
+_STOPPING = False
 
 def _request_graceful_exit() -> None:
+    """Begin the shutdown, unless it has begun.
+
+    GracefulExit ends whatever the event loop is running. Raised a second
+    time it ended the shutdown itself, partway: the downloads were not
+    stopped, the queues were not closed, and the exit status was 1.
+    """
+    global _STOPPING
+    if _STOPPING:
+        return
+    _STOPPING = True
     raise GracefulExit()
+
+
+def _on_stop_signal() -> None:
+    """SIGTERM or SIGINT: stop, and stay stopped.
+
+    A signal that arrives while the server is restarting for a yt-dlp update
+    turns the restart into a stop; left as it was, the exit status would have
+    the entrypoint start MeTube again.
+    """
+    global _RESTART_FOR_UPDATE
+    _RESTART_FOR_UPDATE = False
+    if _STOPPING:
+        log.info('Already stopping')
+    _request_graceful_exit()
+
+
+async def _handle_stop_signals(app):
+    # In place of the handlers aiohttp has just installed, which raise
+    # GracefulExit for every signal.
+    loop = asyncio.get_running_loop()
+    try:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(signum, _on_stop_signal)
+    except NotImplementedError:
+        # Not on Windows, where aiohttp installs none either.
+        pass
 
 
 def seconds_until_next_daily_time(time_hhmm: str, now: datetime | None = None) -> float:
@@ -811,6 +849,7 @@ async def _shutdown_download_manager(app):
 _SHUTDOWN_REQUEST_SECONDS = 1
 
 
+app.on_startup.append(_handle_stop_signals)
 app.on_startup.append(_download_queue_startup)
 app.on_cleanup.append(_shutdown_download_manager)
 
@@ -847,6 +886,8 @@ async def _schedule_nightly_update() -> None:
     delay = seconds_until_next_daily_time(time_hhmm)
     log.info('Next yt-dlp nightly update in %.0f seconds (at %s local time)', delay, time_hhmm)
     await asyncio.sleep(delay)
+    if _STOPPING:
+        return
     log.info('Scheduled yt-dlp nightly update: requesting restart')
     _RESTART_FOR_UPDATE = True
     asyncio.get_running_loop().call_soon(_request_graceful_exit)

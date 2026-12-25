@@ -91,6 +91,22 @@ async def test_a_stop_does_not_wait_for_an_open_page(tmp_path):
         assert status == 0
 
 
+async def test_a_second_stop_signal_does_not_break_the_stop(tmp_path):
+    """Each signal raised GracefulExit, and the second one ended the shutdown
+    partway: the server exited with status 1, and took 10 s over it."""
+    with _server(tmp_path) as (server, url):
+        async with aiohttp.ClientSession() as session:
+            await _serving(session, url, server)
+            # With a page open the stop takes a second, which the second
+            # signal arrives in.
+            async with session.ws_connect(url + "socket.io/?EIO=4&transport=websocket") as page:
+                await page.receive(timeout=10)
+                server.send_signal(signal.SIGTERM)
+                await asyncio.sleep(0.3)
+                status = await _stopped(server, "twice")
+        assert status == 0
+
+
 async def test_a_stop_does_not_wait_for_a_site_that_is_slow_to_answer(tmp_path):
     """yt-dlp looks a URL up in a thread, and a thread cannot be interrupted.
 
