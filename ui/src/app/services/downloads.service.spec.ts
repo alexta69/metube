@@ -397,6 +397,19 @@ describe('DownloadsService', () => {
     expect(updated?.deleting).toBe(true);
   });
 
+  it('socket updated keeps a click that lands before the row is redrawn', () => {
+    socket.emit('added', JSON.stringify({ url: 'u1', title: 't', status: 'downloading', percent: 0 }));
+    // What the list has drawn, and so what a click on the row's checkbox sets.
+    const drawn = service.queue.get('u1')!;
+
+    socket.emit('updated', JSON.stringify({ url: 'u1', title: 't', status: 'downloading', percent: 40 }));
+    drawn.checked = true;
+    socket.emit('updated', JSON.stringify({ url: 'u1', title: 't', status: 'downloading', percent: 60 }));
+
+    expect(service.queue.get('u1')?.checked).toBe(true);
+    expect(service.queue.get('u1')?.percent).toBe(60);
+  });
+
   it('socket updated ignores events for urls not already in the queue', () => {
     expect(service.queue.has('unknown-url')).toBe(false);
     socket.emit(

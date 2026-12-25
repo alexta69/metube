@@ -1346,6 +1346,27 @@ describe('App', () => {
       expect(downloading.isIndeterminate(queueEntry('pending'))).toBe(false);
     });
 
+    it('redraws a row whose entry took new values in place', () => {
+      // The service updates the entry it has, and does not put another in its place.
+      const entry = queueEntry('downloading');
+      entry.percent = 10;
+      downloads.queue.set(entry.url, entry);
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      const bar = () => (fixture.nativeElement as HTMLElement).querySelector('ngb-progressbar')?.textContent?.trim();
+      expect(bar()).toBe('10%');
+
+      entry.percent = 55;
+      downloads.updated.next();
+      fixture.detectChanges();
+      expect(bar()).toBe('55%');
+
+      entry.status = 'postprocessing';
+      downloads.updated.next();
+      fixture.detectChanges();
+      expect(bar()).toBe('Post-processing');
+    });
+
     it('labels the bar and counts the item as active', () => {
       // The component subscribes to queueChanged on construction, so the entry
       // has to be announced after it exists or updateMetrics never runs.

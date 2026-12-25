@@ -124,9 +124,13 @@ export class DownloadsService {
       if (!dl) {
         return;
       }
-      data.checked = !!dl.checked;
-      data.deleting = !!dl.deleting;
-      this.queue.set(data.url, data);
+      // The row keeps its object and takes the new values. A new object in
+      // its place carried over `checked` and `deleting` as they were when
+      // the message arrived, but the list is redrawn up to BURST_MS later,
+      // and a click on the row's checkbox in between went to the object it
+      // had replaced and was lost. Every message carries every field, so
+      // nothing of the old state is left behind.
+      Object.assign(dl, data);
       this.updates.next();
     });
     this.socket.fromEvent('completed')
