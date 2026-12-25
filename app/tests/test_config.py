@@ -321,6 +321,30 @@ class ConfigTests(unittest.TestCase):
             c.remove_runtime_override("cookiefile")
             self.assertIsNone(c.YTDL_OPTIONS.get("cookiefile"))
 
+    def test_removing_an_override_puts_back_the_configured_value(self):
+        # Uploaded cookies cover a cookiefile set in the options file, and
+        # deleting them reloads the file to get it back. If that reload
+        # failed, the configured cookiefile was gone until the next good one.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "opts.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('{"cookiefile": "/config/cookies.txt"}')
+            with patch.dict(os.environ, _base_env(YTDL_OPTIONS_FILE=path), clear=False):
+                c = Config()
+                c.set_runtime_override("cookiefile", "/tmp/c.txt")
+                self.assertEqual(c.YTDL_OPTIONS["cookiefile"], "/tmp/c.txt")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write('{"cookiefile": ')
+
+                c.remove_runtime_override("cookiefile")
+                self.assertEqual(c.load_ytdl_options()[0], False)
+                self.assertEqual(c.YTDL_OPTIONS, {"cookiefile": "/config/cookies.txt"})
+
+                # And the override did not reach the copy it is put back from.
+                c.set_runtime_override("cookiefile", "/tmp/c.txt")
+                c.remove_runtime_override("cookiefile")
+                self.assertEqual(c.YTDL_OPTIONS, {"cookiefile": "/config/cookies.txt"})
+
     def test_ytdl_options_file_merges(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump({"extractor_args": {"youtube": {"player_client": ["web"]}}}, f)

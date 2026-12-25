@@ -287,6 +287,7 @@ class Config:
         self._validate_int('SUBSCRIPTION_MAX_SEEN_IDS', minimum=1)
 
         self._runtime_overrides = {}
+        self._loaded_ytdl_options = {}
 
         success,_ = self.load_ytdl_options()
         if not success:
@@ -317,8 +318,17 @@ class Config:
         self.YTDL_OPTIONS[key] = value
 
     def remove_runtime_override(self, key):
+        """Drop the override and put back the value it covered, if there was one.
+
+        From the last load that succeeded, not from a new one: the caller's
+        reload can fail, and the configured value was then gone until the
+        options file next loaded.
+        """
         self._runtime_overrides.pop(key, None)
-        self.YTDL_OPTIONS.pop(key, None)
+        if key in self._loaded_ytdl_options:
+            self.YTDL_OPTIONS[key] = self._loaded_ytdl_options[key]
+        else:
+            self.YTDL_OPTIONS.pop(key, None)
 
     def _apply_runtime_overrides(self):
         self.YTDL_OPTIONS.update(self._runtime_overrides)
@@ -387,6 +397,8 @@ class Config:
                 return (False, msg)
             options.update(opts)
 
+        # A copy of its own: an override is written into YTDL_OPTIONS.
+        self._loaded_ytdl_options = dict(options)
         self.YTDL_OPTIONS = options
         self._apply_runtime_overrides()
         return (True, '')
