@@ -120,11 +120,11 @@ class ParseYtdlOverridesTests(unittest.TestCase):
         self.assertEqual(main._parse_ytdl_options_overrides("", enabled=False), {})
 
     def test_rejects_non_object_json(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "must be a JSON object"):
             main._parse_ytdl_options_overrides('["bad"]', enabled=True)
 
     def test_rejects_non_empty_overrides_when_disabled(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "ytdl_options_overrides are disabled"):
             main._parse_ytdl_options_overrides('{"exec": "rm -rf /"}', enabled=False)
 
     def test_allows_any_keys_when_enabled(self):
@@ -140,8 +140,8 @@ class ParseDownloadOptionsTests(unittest.TestCase):
     def _parse(self, **fields):
         return main.parse_download_options({**self._BODY, **fields})[1]
 
-    def _rejects(self, **fields):
-        with self.assertRaises(main.web.HTTPBadRequest):
+    def _rejects(self, message, **fields):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, message):
             self._parse(**fields)
 
     def test_string_and_numeric_booleans_are_coerced(self):
@@ -169,16 +169,19 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         for field in ("auto_start", "split_by_chapters", "sponsorblock"):
             for raw in ("yes please", 2, [], {}):
                 with self.subTest(field=field, raw=raw):
-                    self._rejects(**{field: raw})
+                    self._rejects(f"{field} must be a boolean", **{field: raw})
 
     def test_playlist_item_limit(self):
         self.assertEqual(self._parse(playlist_item_limit="5").playlist_item_limit, 5)
         self.assertEqual(self._parse(playlist_item_limit=0).playlist_item_limit, 0)
         # float("inf") is what json.loads makes of 1e999; int() raises
         # OverflowError for it, which used to escape as a 500.
-        for raw in (-1, "-5", "abc", True, [1], float("inf"), float("nan")):
+        for raw in (-1, "-5"):
             with self.subTest(raw=raw):
-                self._rejects(playlist_item_limit=raw)
+                self._rejects("playlist_item_limit must not be negative", playlist_item_limit=raw)
+        for raw in ("abc", True, [1], float("inf"), float("nan")):
+            with self.subTest(raw=raw):
+                self._rejects("playlist_item_limit must be an integer", playlist_item_limit=raw)
 
     def test_clip_values_must_be_finite(self):
         # json.loads accepts NaN and Infinity, and float() their spellings.
@@ -190,7 +193,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
                     many_digits, many_digits + "h"):
             for field in ("clip_start", "clip_end"):
                 with self.subTest(field=field, raw=raw):
-                    self._rejects(**{field: raw})
+                    self._rejects("clip timestamp", **{field: raw})
 
     def test_oversized_url_t_param_is_not_a_clip_start(self):
         url = "https://www.youtube.com/watch?v=1&t=" + "9" * 400
@@ -205,7 +208,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         for field in ("folder", "custom_name_prefix", "chapter_template"):
             for raw in (7, ["a"], {"a": 1}, True):
                 with self.subTest(field=field, raw=raw):
-                    self._rejects(**{field: raw})
+                    self._rejects(f"'{field}' must be a string", **{field: raw})
         parsed = self._parse(folder=None, custom_name_prefix=None, chapter_template=None)
         self.assertIsNone(parsed.folder)
         self.assertEqual(parsed.custom_name_prefix, "")
@@ -268,7 +271,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         self.assertEqual(parsed.ytdl_options_presets, ("Solo",))
 
     def test_rejects_unknown_preset(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "ytdl_options_presets must only contain configured preset names"):
             main.parse_download_options({
                 "url": "https://example.com/v",
                 "download_type": "video",
@@ -282,7 +285,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         previous = dict(main.config.YTDL_OPTIONS_PRESETS)
         main.config.YTDL_OPTIONS_PRESETS = {"Known": {}}
         try:
-            with self.assertRaises(main.web.HTTPBadRequest):
+            with self.assertRaisesRegex(main.web.HTTPBadRequest, "ytdl_options_presets must only contain configured preset names"):
                 main.parse_download_options({
                     "url": "https://example.com/v",
                     "download_type": "video",
@@ -365,7 +368,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         self.assertEqual(start, 90.0)
 
     def test_clip_rejects_end_before_start(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "clip_end must be greater than clip_start"):
             main.parse_download_options({
                 "url": "https://example.com/watch?v=1",
                 "download_type": "video",
@@ -377,7 +380,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
             })
 
     def test_clip_rejected_for_captions(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "only supported for video and audio downloads"):
             main.parse_download_options({
                 "url": "https://example.com/watch?v=1",
                 "download_type": "captions",
@@ -421,7 +424,7 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         self.assertIsNone(parsed.video_password)
 
     def test_video_password_rejects_non_string(self):
-        with self.assertRaises(main.web.HTTPBadRequest):
+        with self.assertRaisesRegex(main.web.HTTPBadRequest, "video_password must be a string"):
             main.parse_download_options({
                 "url": "https://example.com/watch?v=1",
                 "download_type": "video",

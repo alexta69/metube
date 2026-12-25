@@ -86,7 +86,7 @@ async def test_retry_passes_failed_download_id(mock_dqueue):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [{}, {"id": ""}, {"id": ["a"]}, {"ids": ["a"]}])
 async def test_retry_rejects_missing_or_non_string_id(mock_dqueue, body):
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="'id' must be a non-empty string"):
         await main.retry(_json_request(body))
     mock_dqueue.retry.assert_not_awaited()
 
@@ -160,7 +160,7 @@ async def test_add_legacy_string_preset_normalized(mock_dqueue, monkeypatch):
 @pytest.mark.asyncio
 async def test_add_missing_url_returns_400(mock_dqueue):
     req = _json_request({"download_type": "video", "quality": "best", "format": "any"})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="missing 'url', 'download_type', or 'quality'"):
         await main.add(req)
     mock_dqueue.add.assert_not_called()
 
@@ -168,14 +168,14 @@ async def test_add_missing_url_returns_400(mock_dqueue):
 @pytest.mark.asyncio
 async def test_add_invalid_download_type(mock_dqueue):
     req = _json_request(_valid_video_add_body(download_type="invalid"))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="download_type must be one of"):
         await main.add(req)
 
 
 @pytest.mark.asyncio
 async def test_add_invalid_video_quality(mock_dqueue):
     req = _json_request(_valid_video_add_body(quality="9999"))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="quality must be one of .* for format any"):
         await main.add(req)
 
 
@@ -191,7 +191,7 @@ async def test_add_invalid_subtitle_language(mock_dqueue):
             "subtitle_language": "bad language!",
         }
     )
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="subtitle_language must match"):
         await main.add(req)
 
 
@@ -199,21 +199,21 @@ async def test_add_invalid_subtitle_language(mock_dqueue):
 async def test_add_invalid_json_body(mock_dqueue):
     req = MagicMock(spec=web.Request)
     req.json = AsyncMock(side_effect=json.JSONDecodeError("msg", "", 0))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="Invalid JSON request body"):
         await main.add(req)
 
 
 @pytest.mark.asyncio
 async def test_add_invalid_ytdl_options_override_json(mock_dqueue):
     req = _json_request(_valid_video_add_body(ytdl_options_overrides="{bad json}"))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="ytdl_options_overrides must be valid JSON"):
         await main.add(req)
 
 
 @pytest.mark.asyncio
 async def test_add_rejects_ytdl_options_overrides_when_disabled(mock_dqueue):
     req = _json_request(_valid_video_add_body(ytdl_options_overrides='{"exec": "rm -rf /"}'))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="ytdl_options_overrides are disabled"):
         await main.add(req)
 
 
@@ -231,14 +231,14 @@ async def test_add_allows_any_ytdl_options_override_key_when_enabled(mock_dqueue
 @pytest.mark.asyncio
 async def test_add_unknown_ytdl_preset(mock_dqueue):
     req = _json_request(_valid_video_add_body(ytdl_options_presets=["Missing"]))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="ytdl_options_presets must only contain configured preset names"):
         await main.add(req)
 
 
 @pytest.mark.asyncio
 async def test_delete_missing_ids(mock_dqueue):
     req = _json_request({"where": "queue"})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="'ids' must be a non-empty list of strings"):
         await main.delete(req)
 
 
@@ -270,7 +270,7 @@ async def test_delete_done_calls_clear_with_delete_files_true(mock_dqueue):
 @pytest.mark.parametrize("bad_value", ["yes", 1])
 async def test_delete_rejects_non_boolean_delete_files(mock_dqueue, bad_value):
     req = _json_request({"where": "done", "ids": ["http://x"], "delete_files": bad_value})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="'delete_files' must be a boolean"):
         await main.delete(req)
     mock_dqueue.cancel.assert_not_awaited()
     mock_dqueue.clear.assert_not_awaited()
@@ -288,7 +288,7 @@ async def test_start_pending(mock_dqueue):
 @pytest.mark.parametrize("body", [{}, {"ids": "abc"}, {"ids": []}, {"ids": [1, 2]}])
 async def test_start_rejects_malformed_ids(mock_dqueue, body):
     req = _json_request(body)
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="'ids' must be a non-empty list of strings"):
         await main.start(req)
     mock_dqueue.start_pending.assert_not_awaited()
 
@@ -305,7 +305,7 @@ async def test_start_rejects_malformed_ids(mock_dqueue, body):
 )
 async def test_delete_rejects_malformed_ids(mock_dqueue, body):
     req = _json_request(body)
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="'ids' must be a non-empty list of strings"):
         await main.delete(req)
     mock_dqueue.cancel.assert_not_awaited()
     mock_dqueue.clear.assert_not_awaited()
@@ -389,6 +389,7 @@ async def test_upload_cookies_missing_field(mock_dqueue):
     req.multipart = AsyncMock(return_value=reader)
     resp = await main.upload_cookies(req)
     assert resp.status == 400
+    assert json.loads(resp.text)["msg"] == "No cookies file provided"
 
 
 @pytest.mark.asyncio
@@ -485,7 +486,7 @@ async def test_add_defaults_audio_tags_to_with_cover(mock_dqueue):
 @pytest.mark.asyncio
 async def test_add_invalid_audio_tags(mock_dqueue):
     req = _json_request(_valid_video_add_body(download_type="audio", format="mp3", audio_tags="all"))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="audio_tags must be one of"):
         await main.add(req)
     mock_dqueue.add.assert_not_called()
 
@@ -493,7 +494,7 @@ async def test_add_invalid_audio_tags(mock_dqueue):
 @pytest.mark.asyncio
 async def test_add_audio_auto_allows_only_best_quality(mock_dqueue):
     req = _json_request(_valid_video_add_body(download_type="audio", format="auto", quality="192"))
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="quality must be one of .* for format auto"):
         await main.add(req)
 
 
@@ -502,7 +503,7 @@ async def test_add_legacy_auto_format_is_not_read_as_audio(mock_dqueue):
     # 'auto' became an audio format after the legacy API was retired; a legacy
     # body carrying it must not turn into an audio download.
     req = _json_request({"url": "https://example.com/v", "format": "auto", "quality": "best"})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="format must be one of .* for video"):
         await main.add(req)
 
 
@@ -562,10 +563,9 @@ async def test_subscribe_explicit_clip_wins_over_t_param(mock_dqueue, monkeypatc
 @pytest.mark.asyncio
 async def test_subscribe_still_rejects_clips_for_non_media(mock_dqueue, monkeypatch):
     monkeypatch.setattr(main.submgr, "add_subscription", AsyncMock(return_value={"status": "ok"}))
-    body = _valid_video_add_body(clip_start="10")
-    body["download_type"] = "thumbnail"
+    body = _valid_video_add_body(download_type="thumbnail", format="jpg", clip_start="10")
     req = _json_request({**body, "check_interval_minutes": 60})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="only supported for video and audio downloads"):
         await main.subscribe(req)
 
 
@@ -609,7 +609,7 @@ async def test_subscriptions_update_still_drops_unknown_fields(monkeypatch, mock
     monkeypatch.setattr(main, "submgr", submgr)
 
     req = _json_request({"id": "abc", "seen_ids": ["x"], "url": "https://evil.example"})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="no valid fields to update"):
         await main.subscriptions_update(req)
     submgr.update_subscription.assert_not_awaited()
 
@@ -957,7 +957,7 @@ async def test_browse_defaults_limit_from_config(mock_browse, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [{}, {"url": ""}, {"url": "   "}, {"url": None}])
 async def test_browse_requires_url(mock_browse, body):
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="missing 'url'"):
         await main.browse(_json_request(body))
     mock_browse.assert_not_awaited()
 
@@ -965,7 +965,7 @@ async def test_browse_requires_url(mock_browse, body):
 @pytest.mark.asyncio
 async def test_browse_rejects_unknown_preset(mock_browse):
     req = _json_request({"url": "https://example.com/pl", "ytdl_options_presets": ["Missing"]})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="ytdl_options_presets must only contain configured preset names"):
         await main.browse(req)
     mock_browse.assert_not_awaited()
 
@@ -976,7 +976,7 @@ async def test_browse_rejects_overrides_when_disabled(mock_browse, monkeypatch):
     req = _json_request(
         {"url": "https://example.com/pl", "ytdl_options_overrides": '{"exec": "echo hi"}'}
     )
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="ytdl_options_overrides are disabled"):
         await main.browse(req)
     mock_browse.assert_not_awaited()
 
@@ -985,7 +985,7 @@ async def test_browse_rejects_overrides_when_disabled(mock_browse, monkeypatch):
 @pytest.mark.parametrize("bad", ["abc", [], {}])
 async def test_browse_rejects_bad_playlist_item_limit(mock_browse, bad):
     req = _json_request({"url": "https://example.com/pl", "playlist_item_limit": bad})
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="playlist_item_limit must be an integer"):
         await main.browse(req)
     mock_browse.assert_not_awaited()
 
@@ -1292,21 +1292,21 @@ async def test_subscribe_reads_string_booleans(mock_dqueue, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("field,value", [
-    ("custom_name_prefix", 7),
-    ("folder", ["a"]),
-    ("auto_start", "maybe"),
-    ("playlist_item_limit", -1),
+@pytest.mark.parametrize("field,value,message", [
+    ("custom_name_prefix", 7, "'custom_name_prefix' must be a string"),
+    ("folder", ["a"], "'folder' must be a string"),
+    ("auto_start", "maybe", "auto_start must be a boolean"),
+    ("playlist_item_limit", -1, "playlist_item_limit must not be negative"),
 ])
-async def test_add_refuses_malformed_fields_with_400(mock_dqueue, field, value):
-    with pytest.raises(web.HTTPBadRequest):
+async def test_add_refuses_malformed_fields_with_400(mock_dqueue, field, value, message):
+    with pytest.raises(web.HTTPBadRequest, match=message):
         await main.add(_json_request(_valid_video_add_body(**{field: value})))
     mock_dqueue.add.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_browse_refuses_negative_item_limit(mock_dqueue):
-    with pytest.raises(web.HTTPBadRequest):
+    with pytest.raises(web.HTTPBadRequest, match="playlist_item_limit must not be negative"):
         await main.browse(_json_request({"url": "https://example.com/list", "playlist_item_limit": -3}))
 
 
