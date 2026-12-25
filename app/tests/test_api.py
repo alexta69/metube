@@ -279,6 +279,20 @@ async def test_delete_done_calls_clear_without_delete_files_defaults_false(mock_
 
 
 @pytest.mark.asyncio
+async def test_clearing_many_downloads_logs_one_line(mock_dqueue, caplog):
+    # One line a download: clearing a completed list of a thousand wrote a
+    # thousand, and one more with every one of their URLs in it.
+    ids = [f"http://example.com/{n}" for n in range(1000)]
+    with caplog.at_level("INFO"):
+        await main.delete(_json_request({"where": "done", "ids": ids}))
+        for id in ids:
+            await main.Notifier().cleared(id)
+            await main.Notifier().canceled(id)
+    assert [record.getMessage() for record in caplog.records] == [
+        "Download delete request processed for 1000 ids, where: done"]
+
+
+@pytest.mark.asyncio
 async def test_delete_done_calls_clear_with_delete_files_true(mock_dqueue):
     req = _json_request({"where": "done", "ids": ["http://x"], "delete_files": True})
     resp = await main.delete(req)

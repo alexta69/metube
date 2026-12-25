@@ -814,12 +814,14 @@ class Notifier(DownloadQueueNotifier):
         log.info(f"Notifier: Download completed - {dl.title}")
         await sio.emit('completed', serializer.encode(dl))
 
+    # These two are logged at debug: clearing a completed list of a thousand
+    # wrote a thousand lines, and the request itself is logged once.
     async def canceled(self, id):
-        log.info(f"Notifier: Download canceled - {id}")
+        log.debug(f"Notifier: Download canceled - {id}")
         await sio.emit('canceled', serializer.encode(id))
 
     async def cleared(self, id):
-        log.info(f"Notifier: Download cleared - {id}")
+        log.debug(f"Notifier: Download cleared - {id}")
         await sio.emit('cleared', serializer.encode(id))
 
 dqueue = DownloadQueue(config, Notifier())
@@ -1327,7 +1329,8 @@ async def delete(request):
     if not isinstance(delete_files, bool):
         raise web.HTTPBadRequest(reason="'delete_files' must be a boolean")
     status = await (dqueue.cancel(ids) if where == 'queue' else dqueue.clear(ids, delete_files=delete_files))
-    log.info(f"Download delete request processed for ids: {ids}, where: {where}")
+    log.info(f"Download delete request processed for {len(ids)} ids, where: {where}")
+    log.debug(f"Deleted ids: {ids}")
     return web.Response(text=serializer.encode(status))
 
 @routes.post(config.URL_PREFIX + 'start')
