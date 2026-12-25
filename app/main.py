@@ -611,12 +611,14 @@ def _parse_youtube_t_compact(value: str) -> float | None:
         return sec if 0 <= sec < math.inf else None
     m = _YOUTUBE_T_COMPACT_RE.match(v)
     if m and any(m.groups()):
-        hours = int(m.group(1) or 0)
-        minutes = int(m.group(2) or 0)
-        seconds = int(m.group(3) or 0)
+        # And past 4300 digits int() refuses the string itself, with a
+        # ValueError.
         try:
+            hours = int(m.group(1) or 0)
+            minutes = int(m.group(2) or 0)
+            seconds = int(m.group(3) or 0)
             return float(hours * 3600 + minutes * 60 + seconds)
-        except OverflowError:
+        except (ValueError, OverflowError):
             return None
     return None
 
@@ -941,7 +943,10 @@ if config.YTDL_OPTIONS_FILE or config.YTDL_OPTIONS_PRESETS_FILE:
 async def _read_json_request(request: web.Request) -> dict:
     try:
         post = await request.json()
-    except json.JSONDecodeError as exc:
+    # ValueError, not only its subclass JSONDecodeError: a body that is not
+    # valid UTF-8 raises UnicodeDecodeError, and a number of more than 4300
+    # digits a plain ValueError from int().
+    except ValueError as exc:
         raise web.HTTPBadRequest(reason='Invalid JSON request body') from exc
     if not isinstance(post, dict):
         raise web.HTTPBadRequest(reason='JSON request body must be an object')

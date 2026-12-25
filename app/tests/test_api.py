@@ -11,7 +11,8 @@ from urllib.parse import quote
 
 import pytest
 from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.streams import StreamReader
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 import main
 
@@ -192,6 +193,25 @@ async def test_add_invalid_subtitle_language(mock_dqueue):
         }
     )
     with pytest.raises(web.HTTPBadRequest, match="subtitle_language must match"):
+        await main.add(req)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    b'{"url": "https://example.com/v", ',
+    # Neither of these is a JSONDecodeError: the first is a UnicodeDecodeError,
+    # the second a ValueError from int(), which takes 4300 digits at most.
+    b'{"url": "https://example.com/\xff"}',
+    b'{"url": "https://example.com/v", "playlist_item_limit": ' + b"9" * 5000 + b"}",
+], ids=["cut short", "not UTF-8", "a number of 5000 digits"])
+async def test_a_body_that_cannot_be_read_as_json_is_refused(mock_dqueue, body):
+    protocol = MagicMock()
+    payload = StreamReader(protocol, 2 ** 16, loop=asyncio.get_running_loop())
+    payload.feed_data(body)
+    payload.feed_eof()
+    req = make_mocked_request(
+        "POST", "/add", headers={"Content-Type": "application/json"}, payload=payload)
+    with pytest.raises(web.HTTPBadRequest, match="Invalid JSON request body"):
         await main.add(req)
 
 

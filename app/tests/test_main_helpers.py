@@ -193,20 +193,25 @@ class ParseDownloadOptionsTests(unittest.TestCase):
         # Accepted, the value was stored with the download and sent to every
         # browser as a bare NaN or Infinity, which JSON.parse refuses: the
         # page then showed no queue at all until the row was removed by hand.
+        # 400 digits are more than a float holds, and 5000 more than int()
+        # takes from a string.
         many_digits = "9" * 400
+        too_many_digits = "9" * 5000
         for raw in (float("nan"), float("inf"), "nan:10", "inf:0", "1e999:0", "1e308:0:0",
-                    many_digits, many_digits + "h"):
+                    many_digits, many_digits + "h", too_many_digits, too_many_digits + "h",
+                    too_many_digits + "m", "1h" + too_many_digits + "s"):
             for field in ("clip_start", "clip_end"):
                 with self.subTest(field=field, raw=raw):
                     self._rejects("clip timestamp", **{field: raw})
 
     def test_oversized_url_t_param_is_not_a_clip_start(self):
-        url = "https://www.youtube.com/watch?v=1&t=" + "9" * 400
-        for suffix in ("", "h"):
-            with self.subTest(suffix=suffix):
-                parsed_url, parsed = main.parse_download_options({**self._BODY, "url": url + suffix})
-                self.assertEqual(parsed_url, url + suffix)
-                self.assertIsNone(parsed.clip_start)
+        for digits in (400, 5000):
+            url = "https://www.youtube.com/watch?v=1&t=" + "9" * digits
+            for suffix in ("", "h"):
+                with self.subTest(digits=digits, suffix=suffix):
+                    parsed_url, parsed = main.parse_download_options({**self._BODY, "url": url + suffix})
+                    self.assertEqual(parsed_url, url + suffix)
+                    self.assertIsNone(parsed.clip_start)
 
     def test_string_fields_must_be_strings(self):
         # A non-string prefix reached DownloadInfo's len() and was a 500.
