@@ -1,0 +1,33 @@
+<div class="action-group-label help-title" ngbPopover="Upload a cookies.txt file from your browser to authenticate restricted or private downloads." triggers="click" autoClose="outside" container="body">Cookies</div>
+<input type="file" id="cookie-upload" class="d-none" accept=".txt"
+  (change)="onCookieFileSelect($event)"
+  [disabled]="uploading || disabled()">
+<div class="btn-group w-100" role="group">
+  <label class="btn mb-0"
+    [class]="hasCookies ? 'btn cookie-active-btn mb-0' : 'btn cookie-btn mb-0'"
+    [class.disabled]="uploading || disabled()"
+    for="cookie-upload">
+    @if (uploading) {
+      <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+    } @else {
+      <fa-icon [icon]="faUpload" class="me-2" />
+    }
+    {{ hasCookies ? 'Replace Cookies' : 'Upload Cookies' }}
+  </label>
+  @if (hasCookies) {
+    <button type="button" class="btn btn-outline-danger"
+      (click)="deleteCookies()"
+      [disabled]="uploading || disabled()"
+      ngbTooltip="Remove uploaded cookies">
+      <fa-icon [icon]="faTrashAlt" />
+    </button>
+  }
+</div>
+<div class="cookie-status" [class.active]="hasCookies">
+  @if (hasCookies) {
+    <fa-icon [icon]="faCheckCircle" class="me-1" />
+    Cookies active
+  } @else {
+    No cookies configured
+  }
+</div>

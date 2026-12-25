@@ -11,7 +11,12 @@ import { SettingsStore } from './services/settings-store.service';
 import { CookieService } from 'ngx-cookie-service';
 import { Download, FormatCatalog } from './interfaces';
 import { catalogTypes, formatLabel } from './catalog-labels';
-import { CompletedSectionComponent, DownloadingSectionComponent } from './components';
+import {
+  CompletedSectionComponent,
+  CookieToolsComponent,
+  DownloadingSectionComponent,
+  NavbarComponent,
+} from './components';
 import { ComponentFixture } from '@angular/core/testing';
 import { Type } from '@angular/core';
 import { By } from '@angular/platform-browser';
@@ -254,17 +259,17 @@ describe('App', () => {
 
     downloads.configurationChanged.next({ DEFAULT_FOLDER: 'youtube' });
 
-    expect(fixture.componentInstance.folder).toBe('youtube');
+    expect(fixture.componentInstance.form.folder).toBe('youtube');
   });
 
   it('does not overwrite a folder the user already typed', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
-    fixture.componentInstance.folder = 'music';
+    fixture.componentInstance.form.folder = 'music';
 
     downloads.configurationChanged.next({ DEFAULT_FOLDER: 'youtube' });
 
-    expect(fixture.componentInstance.folder).toBe('music');
+    expect(fixture.componentInstance.form.folder).toBe('music');
   });
 
   it('collapses each section independently and remembers it (#1070)', () => {
@@ -381,7 +386,7 @@ describe('App', () => {
       downloads.uploadCookies = () => result;
       const input = { files: [new File(['x'], 'cookies.txt')], value: 'cookies.txt' };
 
-      fixture.componentInstance.onCookieFileSelect({ target: input } as unknown as Event);
+      child(fixture, CookieToolsComponent).onCookieFileSelect({ target: input } as unknown as Event);
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelector('label[for="cookie-upload"] .spinner-border')).not.toBeNull();
 
@@ -399,7 +404,7 @@ describe('App', () => {
       expect(cookieStatusText(fixture)).toBe('Cookies active');
 
       hasCookies = false;
-      fixture.componentInstance.deleteCookies();
+      child(fixture, CookieToolsComponent).deleteCookies();
       fixture.detectChanges();
       expect(cookieStatusText(fixture)).toBe('No cookies configured');
     });
@@ -497,9 +502,9 @@ describe('App', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
 
-    app.ytdlOptionsOverrides = '{"exec":"echo hi"}';
+    app.form.ytdlOptionsOverrides = '{"exec":"echo hi"}';
 
-    const payload = app['buildAddPayload']();
+    const payload = app.form.payload(app.addUrl);
 
     expect(payload.ytdlOptionsOverrides).toBe('');
   });
@@ -532,9 +537,9 @@ describe('App', () => {
     it('opens the browser with the payload built from the form', () => {
       downloads.configuration['ALLOW_YTDL_OPTIONS_OVERRIDES'] = true;
       const { app, openSpy, componentInstance } = setup(new Promise(() => undefined));
-      app.playlistItemLimit = 7;
-      app.ytdlOptionsPresets = ['Preset A'];
-      app.ytdlOptionsOverrides = '{"a":1}';
+      app.form.playlistItemLimit = 7;
+      app.form.ytdlOptionsPresets = ['Preset A'];
+      app.form.ytdlOptionsOverrides = '{"a":1}';
       app.browsePlaylist();
       expect(openSpy).toHaveBeenCalledTimes(1);
       expect(componentInstance.payload).toEqual({
@@ -547,7 +552,7 @@ describe('App', () => {
 
     it('does not send manual overrides when they are not allowed', () => {
       const { app, componentInstance } = setup(new Promise(() => undefined));
-      app.ytdlOptionsOverrides = '{"exec":"echo hi"}';
+      app.form.ytdlOptionsOverrides = '{"exec":"echo hi"}';
       app.browsePlaylist();
       const sent = componentInstance.payload as { ytdlOptionsOverrides: string };
       expect(sent.ytdlOptionsOverrides).toBe('');
@@ -556,7 +561,7 @@ describe('App', () => {
     it('refuses to open with invalid manual overrides', () => {
       downloads.configuration['ALLOW_YTDL_OPTIONS_OVERRIDES'] = true;
       const { app, openSpy, errorSpy } = setup(Promise.resolve([]));
-      app.ytdlOptionsOverrides = '{nope';
+      app.form.ytdlOptionsOverrides = '{nope';
       app.browsePlaylist();
       expect(openSpy).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith('Custom yt-dlp options must be valid JSON');
@@ -564,8 +569,8 @@ describe('App', () => {
 
     it('refuses to open when chapter splitting lacks a section number', () => {
       const { app, openSpy, errorSpy } = setup(Promise.resolve([]));
-      app.splitByChapters = true;
-      app.chapterTemplate = '%(title)s.%(ext)s';
+      app.form.splitByChapters = true;
+      app.form.chapterTemplate = '%(title)s.%(ext)s';
       app.browsePlaylist();
       expect(openSpy).not.toHaveBeenCalled();
       expect(errorSpy).toHaveBeenCalledWith('Chapter template must include %(section_number)');
@@ -575,7 +580,7 @@ describe('App', () => {
       const { app, addSpy, infoSpy, errorSpy } = setup(
         Promise.resolve(['https://example.com/a', 'https://example.com/b']),
       );
-      app.quality = '720';
+      app.form.quality = '720';
       app.browsePlaylist();
       await vi.waitFor(() => expect(infoSpy).toHaveBeenCalled());
       expect(addSpy).toHaveBeenCalledTimes(2);
@@ -787,7 +792,7 @@ describe('App', () => {
       await render(fixture);
 
       expect(fieldNames(fixture)).toEqual(['downloadType', 'format', 'quality', 'audioTags']);
-      expect([app.downloadType, app.format, app.quality]).toEqual(['audio', 'mp3', '320']);
+      expect([app.form.downloadType, app.form.format, app.form.quality]).toEqual(['audio', 'mp3', '320']);
       expect(select(fixture, 'format')?.selectedOptions[0]?.textContent?.trim()).toBe('MP3');
     });
 
@@ -800,28 +805,28 @@ describe('App', () => {
       cookies.set('metube_subtitle_mode', 'bogus');
       const app = TestBed.createComponent(App).componentInstance;
 
-      expect([app.format, app.quality, app.audioTags, app.subtitleMode])
+      expect([app.form.format, app.form.quality, app.form.audioTags, app.form.subtitleMode])
         .toEqual(['m4a', 'best', 'with_cover', 'prefer_manual']);
-      expect(app.subtitleLanguage).toBe('en');
+      expect(app.form.subtitleLanguage).toBe('en');
 
       TestBed.inject(SettingsStore).set('metube_download_type', 'gif');
-      expect(TestBed.createComponent(App).componentInstance.downloadType).toBe('video');
+      expect(TestBed.createComponent(App).componentInstance.form.downloadType).toBe('video');
     });
 
     it('keeps a free-form subtitle language the suggestions do not list', () => {
       TestBed.inject(CookieService).set('metube_subtitle_language', 'fil');
       const app = TestBed.createComponent(App).componentInstance;
-      expect(app.subtitleLanguage).toBe('fil');
+      expect(app.form.subtitleLanguage).toBe('fil');
     });
 
     it('leaves the form alone when the same catalog is resent, and re-checks it when the catalog changes', () => {
       const app = TestBed.createComponent(App).componentInstance;
       // Mid-edit, not yet saved: a reconnect resending the same catalog must
       // not re-apply the remembered choices over it.
-      app.quality = '720';
+      app.form.quality = '720';
 
       downloads.formatsChanged.next(testCatalog());
-      expect(app.quality).toBe('720');
+      expect(app.form.quality).toBe('720');
 
       const changed = testCatalog();
       const video = changed.download_type.options[0];
@@ -830,8 +835,8 @@ describe('App', () => {
         quality: { default: 'best', options: [{ id: 'best', text: 'Best' }, { id: '1080', text: '1080p' }] },
       }));
       downloads.formatsChanged.next(changed);
-      expect(app.quality).toBe('best');
-      expect(app.qualities.map(q => q.id)).toEqual(['best', '1080']);
+      expect(app.form.quality).toBe('best');
+      expect(app.form.qualities.map(q => q.id)).toEqual(['best', '1080']);
     });
 
     it('shows the fields each type carries, in a fixed order', async () => {
@@ -850,29 +855,29 @@ describe('App', () => {
         typeSelect.selectedIndex = Array.from(typeSelect.options).findIndex(o => o.textContent?.trim().toLowerCase() === type);
         typeSelect.dispatchEvent(new Event('change'));
         await render(fixture);
-        expect(app.downloadType).toBe(type);
+        expect(app.form.downloadType).toBe(type);
         expect(fieldNames(fixture), type).toEqual(names);
       }
-      expect(app.optionColumnClass()).toBe('col-md-6');
+      expect(app.form.optionColumnClass()).toBe('col-md-6');
     });
 
     it('disables a list that has nothing to pick', async () => {
       const fixture = TestBed.createComponent(App);
       const app = fixture.componentInstance;
-      app.downloadType = 'audio';
-      app.downloadTypeChanged();
-      app.format = 'flac';
-      app.formatChanged();
+      app.form.downloadType = 'audio';
+      app.form.downloadTypeChanged();
+      app.form.format = 'flac';
+      app.form.formatChanged();
       await render(fixture);
       expect(select(fixture, 'quality')?.disabled).toBe(true);
 
-      app.format = 'mp3';
-      app.formatChanged();
+      app.form.format = 'mp3';
+      app.form.formatChanged();
       await render(fixture);
       expect(select(fixture, 'quality')?.disabled).toBe(false);
 
-      app.downloadType = 'thumbnail';
-      app.downloadTypeChanged();
+      app.form.downloadType = 'thumbnail';
+      app.form.downloadTypeChanged();
       await render(fixture);
       expect(select(fixture, 'format')?.disabled).toBe(true);
       expect(select(fixture, 'format')?.selectedOptions[0]?.textContent?.trim()).toBe('JPG');
@@ -888,16 +893,16 @@ describe('App', () => {
       });
       downloads.formats = catalog;
       const app = TestBed.createComponent(App).componentInstance;
-      app.downloadType = 'audio';
-      app.downloadTypeChanged();
-      app.format = 'aac';
-      app.formatChanged();
-      app.quality = '256';
-      app.qualityChanged();
+      app.form.downloadType = 'audio';
+      app.form.downloadTypeChanged();
+      app.form.format = 'aac';
+      app.form.formatChanged();
+      app.form.quality = '256';
+      app.form.qualityChanged();
 
-      expect(app.formatOptions.map(f => f.text)).toContain('AAC');
-      expect(app.qualities.map(q => q.text)).toEqual(['Best', '256 kbps']);
-      const payload = app['buildAddPayload']();
+      expect(app.form.formatOptions.map(f => f.text)).toContain('AAC');
+      expect(app.form.qualities.map(q => q.text)).toEqual(['Best', '256 kbps']);
+      const payload = app.form.payload(app.addUrl);
       expect([payload.downloadType, payload.format, payload.quality]).toEqual(['audio', 'aac', '256']);
     });
 
@@ -921,11 +926,11 @@ describe('App', () => {
     it('lists Auto first but still defaults a switch to Audio to M4A', () => {
       const app = TestBed.createComponent(App).componentInstance;
 
-      app.downloadType = 'audio';
-      app.downloadTypeChanged();
+      app.form.downloadType = 'audio';
+      app.form.downloadTypeChanged();
 
-      expect(app.formatOptions[0].id).toBe('auto');
-      expect(app.format).toBe('m4a');
+      expect(app.form.formatOptions[0].id).toBe('auto');
+      expect(app.form.format).toBe('m4a');
     });
 
     it('sends the remembered Tags choice with the download', () => {
@@ -933,24 +938,24 @@ describe('App', () => {
       cookies.set('metube_audio_tags', 'none');
       const app = TestBed.createComponent(App).componentInstance;
 
-      expect(app['buildAddPayload']().audioTags).toBe('none');
+      expect(app.form.payload(app.addUrl).audioTags).toBe('none');
     });
 
     it('falls back to With cover for an unknown remembered choice', () => {
       TestBed.inject(CookieService).set('metube_audio_tags', 'everything');
       const app = TestBed.createComponent(App).componentInstance;
 
-      expect(app.audioTags).toBe('with_cover');
+      expect(app.form.audioTags).toBe('with_cover');
     });
 
     it('shows None, disabled, for WAV without forgetting the choice', async () => {
       const fixture = TestBed.createComponent(App);
       const app = fixture.componentInstance;
-      app.downloadType = 'audio';
-      app.downloadTypeChanged();
-      app.audioTagsChanged('no_cover');
-      app.format = 'wav';
-      app.formatChanged();
+      app.form.downloadType = 'audio';
+      app.form.downloadTypeChanged();
+      app.form.audioTagsChanged('no_cover');
+      app.form.format = 'wav';
+      app.form.formatChanged();
       fixture.detectChanges();
       // ngModel writes the value and disabled state in a microtask.
       await Promise.resolve();
@@ -962,9 +967,9 @@ describe('App', () => {
       expect(select?.disabled).toBe(true);
       expect(select?.selectedOptions[0]?.textContent?.trim()).toBe('None');
 
-      app.format = 'mp3';
-      app.formatChanged();
-      expect(app.displayedAudioTags()).toBe('no_cover');
+      app.form.format = 'mp3';
+      app.form.formatChanged();
+      expect(app.form.displayedAudioTags()).toBe('no_cover');
     });
   });
 
@@ -1000,8 +1005,8 @@ describe('App', () => {
     const app = fixture.componentInstance;
     const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
     app.addUrl = 'https://example.com/channel';
-    app.clipStart = '1:00';
-    app.clipEnd = '2:00';
+    app.form.clipStart = '1:00';
+    app.form.clipEnd = '2:00';
     app.addSubscription();
     expect(subs.subscribeCalls.length).toBe(1);
     const payload = subs.subscribeCalls[0] as Record<string, unknown>;
@@ -1012,9 +1017,9 @@ describe('App', () => {
   it('buildAddPayload includes clip times', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
-    app.clipStart = '0:10';
-    app.clipEnd = '1:20';
-    const payload = app['buildAddPayload']();
+    app.form.clipStart = '0:10';
+    app.form.clipEnd = '1:20';
+    const payload = app.form.payload(app.addUrl);
     expect(payload.clipStart).toBe('0:10');
     expect(payload.clipEnd).toBe('1:20');
   });
@@ -1028,11 +1033,11 @@ describe('App', () => {
     const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
     const add = vi.spyOn(downloads, 'add');
     app.addUrl = 'https://example.com/v';
-    app.clipStart = '0:10';
-    app.clipEnd = '1:20';
+    app.form.clipStart = '0:10';
+    app.form.clipEnd = '1:20';
 
     for (const type of ['captions', 'thumbnail']) {
-      app.downloadType = type;
+      app.form.downloadType = type;
       app.addDownload();
       const sent = add.mock.lastCall?.[0] as Record<string, unknown>;
       expect(sent['downloadType']).toBe(type);
@@ -1046,9 +1051,9 @@ describe('App', () => {
     expect(subscribed['clipEnd']).toBe('');
 
     // Still there for the types that take them.
-    expect(app.clipStart).toBe('0:10');
+    expect(app.form.clipStart).toBe('0:10');
     for (const type of ['video', 'audio']) {
-      app.downloadType = type;
+      app.form.downloadType = type;
       app.addDownload();
       const sent = add.mock.lastCall?.[0] as Record<string, unknown>;
       expect(sent['clipStart']).toBe('0:10');
@@ -1067,7 +1072,8 @@ describe('App', () => {
     const allowed = TestBed.createComponent(App);
     allowed.detectChanges();
     expect(folderField(allowed)).not.toBeNull();
-    expect(allowed.componentInstance['buildAddPayload']({ folder: 'Music' }).folder).toBe('Music');
+    allowed.componentInstance.form.folder = 'Music';
+    expect(allowed.componentInstance.form.payload('').folder).toBe('Music');
 
     downloads.configuration = { ...downloads.configuration, CUSTOM_DIRS: false };
     const refused = TestBed.createComponent(App);
@@ -1077,8 +1083,8 @@ describe('App', () => {
 
     // Nor is one sent that was typed before the server's setting changed.
     const app = refused.componentInstance;
-    app.folder = 'Music';
-    expect(app['buildAddPayload']().folder).toBe('');
+    app.form.folder = 'Music';
+    expect(app.form.payload(app.addUrl).folder).toBe('');
   });
 
   it('keeps the add in progress when the request to cancel it fails', () => {
@@ -1180,14 +1186,14 @@ describe('App', () => {
     fixture.detectChanges();
     const app = fixture.componentInstance;
     const downloads = TestBed.inject(DownloadsService) as unknown as DownloadsServiceStub;
-    app.ytdlOptionsPresets = ['Preset A'];
+    app.form.ytdlOptionsPresets = ['Preset A'];
     vi.spyOn(downloads, 'getPresets').mockReturnValue(of({ presets: ['Preset B'] }));
 
     downloads.ytdlOptionPresetsChanged.next({ success: true, msg: '' });
 
-    expect(app.ytdlOptionPresetNames).toEqual(['Preset B']);
+    expect(app.form.ytdlOptionPresetNames).toEqual(['Preset B']);
     // A selected preset that no longer exists is dropped with it.
-    expect(app.ytdlOptionsPresets).toEqual([]);
+    expect(app.form.ytdlOptionsPresets).toEqual([]);
   });
 
   it('reports a presets file that failed to reload and keeps the list', () => {
@@ -1204,7 +1210,7 @@ describe('App', () => {
       'Error reloading yt-dlp option presets: YTDL_OPTIONS_PRESETS_FILE contents is invalid',
     );
     expect(getPresets).not.toHaveBeenCalled();
-    expect(app.ytdlOptionPresetNames).toEqual(['Preset A']);
+    expect(app.form.ytdlOptionPresetNames).toEqual(['Preset A']);
     errorSpy.mockRestore();
   });
 
@@ -1349,8 +1355,8 @@ describe('App', () => {
       fixture.detectChanges();
 
       expect((fixture.nativeElement as HTMLElement).textContent).toContain('Post-processing');
-      expect(fixture.componentInstance.activeDownloads).toBe(1);
-      expect(fixture.componentInstance.queuedDownloads).toBe(0);
+      expect(child(fixture, NavbarComponent).activeDownloads).toBe(1);
+      expect(child(fixture, NavbarComponent).queuedDownloads).toBe(0);
     });
   });
 
@@ -1402,8 +1408,8 @@ describe('App', () => {
     it('says why the row is idle and counts it as queued', () => {
       const fixture = render('queued');
       expect((fixture.nativeElement as HTMLElement).textContent).toContain('Queued');
-      expect(fixture.componentInstance.queuedDownloads).toBe(1);
-      expect(fixture.componentInstance.activeDownloads).toBe(0);
+      expect(child(fixture, NavbarComponent).queuedDownloads).toBe(1);
+      expect(child(fixture, NavbarComponent).activeDownloads).toBe(0);
     });
   });
 

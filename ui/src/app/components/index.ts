@@ -6,3 +6,6 @@ export { SubscriptionsSectionComponent } from './subscriptions-section.component
 export { BatchImportComponent } from './batch-import.component';
 export { DownloadingSectionComponent } from './downloading-section.component';
 export { CompletedSectionComponent } from './completed-section.component';
+export { NavbarComponent } from './navbar.component';
+export { FooterComponent } from './footer.component';
+export { CookieToolsComponent } from './cookie-tools.component';

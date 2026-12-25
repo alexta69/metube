@@ -1,6 +1,6 @@
 // Shared by the root component and the section components split out of it:
-// the collapsible section headers, the download/subscription tables and the
-// help labels. A partial rather than global styles, so each component keeps
+// the collapsible section headers, the download/subscription tables, the
+// help labels and the labels over groups of buttons. A partial rather than global styles, so each component keeps
 // its own emulated scope and tables elsewhere (modals) are left alone.
 
 .metube-section-header
@@ -64,3 +64,11 @@ td
 
   &:focus
     outline: none
+
+// The small heading over a group of buttons in the form's Tools section.
+.action-group-label
+  font-size: 0.7rem
+  text-transform: uppercase
+  letter-spacing: 0.05em
+  color: var(--bs-secondary-color)
+  margin-bottom: 0.4rem

@@ -161,7 +161,7 @@ ui/src/app/          — Angular standalone components (no NgModules)
 ## Checklist: adding a per-download option
 
 New options on the download form (the `split_by_chapters` pattern) need **all** of
-these pieces — the last three are the ones commonly missed:
+these pieces — the UI ones in step 5 are the ones commonly missed:
 
 1. A field on `DownloadOptions` in `app/download_options.py`, set by
    `parse_download_options` in `app/main.py`. The queue's add, playlist,
@@ -171,9 +171,13 @@ these pieces — the last three are the ones commonly missed:
 3. A default in `_DOWNLOAD_INFO_DEFAULTS` in `app/ytdl.py`, which old persisted
    records take (a test fails if a `DownloadInfo` field has none).
 4. The safe-deserialization field list in `app/ytdl.py`.
-5. UI form control + `SettingsStore` persistence in `ui/src/app/app.ts` / `app.html`, and
-   the payload in `downloads.service.ts` (plus its spec).
-6. The redownload path in `app.ts`, so retries carry the option.
+5. In the UI: a field on `DownloadForm`
+   (`ui/src/app/services/download-form.service.ts`) that is read from
+   `SettingsStore` in its constructor, saved by its `...Changed` method and
+   put in `payload()`; its control in `ui/src/app/app.html`; and the request
+   body in `downloads.service.ts` (plus its spec).
+6. A retry needs no code: the page sends the download's id, and the server
+   queues it again with the options it stored.
 7. Subscriptions need no code: a subscription keeps the whole `DownloadOptions`
    of its request and stores one key per option, so the option applies to
    every video it queues. Add the new key to the stored-form test in

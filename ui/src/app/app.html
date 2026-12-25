@@ -1,87 +1,4 @@
-<nav class="navbar navbar-expand-md navbar-dark">
-  <div class="container-fluid">
-    <a class="navbar-brand d-flex align-items-center" href="#">
-      <img src="assets/icons/android-chrome-192x192.png" alt="MeTube Logo" height="32" class="me-2">
-      MeTube
-    </a>
-    <div class="download-metrics">
-      @if (activeDownloads > 0) {
-        <div class="metric">
-          <fa-icon [icon]="faDownload" class="text-primary" />
-          <span>{{activeDownloads}} downloading</span>
-        </div>
-      }
-      @if (queuedDownloads > 0) {
-        <div class="metric">
-          <fa-icon [icon]="faClock" class="text-warning" />
-          <span>{{queuedDownloads}} queued</span>
-        </div>
-      }
-      @if (completedDownloads > 0) {
-        <div class="metric">
-          <fa-icon [icon]="faCheck" class="text-success" />
-          <span>{{completedDownloads}} completed</span>
-        </div>
-      }
-      @if (failedDownloads > 0) {
-        <div class="metric">
-          <fa-icon [icon]="faTimesCircle" class="text-danger" />
-          <span>{{failedDownloads}} failed</span>
-        </div>
-      }
-      @if ((totalSpeed | speed) !== '') {
-        <div class="metric">
-          <fa-icon [icon]="faTachometerAlt" class="text-info" />
-          <span>{{totalSpeed | speed }}</span>
-        </div>
-      }
-    </div>
-    <!--
-    <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarsDefault" aria-controls="navbarsDefault" aria-expanded="false" aria-label="Toggle navigation">
-      <span class="navbar-toggler-icon"></span>
-    </button>
-    <div class="collapse navbar-collapse" id="navbarsDefault">
-      <ul class="navbar-nav mr-auto">
-        <li class="nav-item active">
-          <a class="nav-link" href="#">Home <span class="sr-only">(current)</span></a>
-        </li>
-      </ul>
-    </div>
-    -->
-    <div class="navbar-nav ms-auto">
-      <div class="nav-item dropdown" ngbDropdown placement="bottom-end">
-        <button class="btn btn-link nav-link py-2 px-0 px-sm-2 dropdown-toggle d-flex align-items-center"
-          id="theme-select"
-          type="button"
-          aria-expanded="false"
-          ngbDropdownToggle>
-          @if(activeTheme){
-          <fa-icon [icon]="activeTheme.icon" />
-          }
-        </button>
-        <ul class="dropdown-menu dropdown-menu-end position-absolute" aria-labelledby="theme-select" ngbDropdownMenu>
-          @for (theme of themes; track theme) {
-            <li>
-              <button type="button" class="dropdown-item d-flex align-items-center"
-              [class.active]="activeTheme === theme"
-              ngbDropdownItem
-              (click)="themeChanged(theme)">
-                <span class="me-2 opacity-50">
-                  <fa-icon [icon]="theme.icon" />
-                </span>
-                {{ theme.displayName }}
-                <span class="ms-auto"
-                [class.d-none]="activeTheme !== theme">
-                <fa-icon [icon]="faCheck" />
-                </span>
-              </button>
-            </li>
-          }
-        </ul>
-      </div>
-    </div>
-  </div>
-</nav>
+<app-navbar />
 
 <main role="main" class="container container-xl">
   <form #f="ngForm">
@@ -184,118 +101,118 @@
       <!-- Options Row: built from the server's catalog. Each type shows the
            fields it carries, in the order Type, Codec, Format, Quality, Tags,
            Language, Subtitle Source. -->
-      @if (catalog) {
+      @if (form.catalog) {
       <div class="row mb-3 g-3">
-          <div [class]="optionColumnClass()">
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text">Type</span>
               <select class="form-select"
                 name="downloadType"
-                [(ngModel)]="downloadType"
-                (change)="downloadTypeChanged()"
+                [(ngModel)]="form.downloadType"
+                (change)="form.downloadTypeChanged()"
                 [disabled]="addInProgress || subscribeInProgress || downloads.loading">
-                @for (type of downloadTypes; track type.id) {
+                @for (type of form.downloadTypes; track type.id) {
                   <option [ngValue]="type.id">{{ type.text }}</option>
                 }
               </select>
             </div>
           </div>
-          @if (codecOptions.length) {
-          <div [class]="optionColumnClass()">
+          @if (form.codecOptions.length) {
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text">Codec</span>
               <select class="form-select"
                 name="codec"
-                [(ngModel)]="codec"
-                (change)="codecChanged()"
+                [(ngModel)]="form.codec"
+                (change)="form.codecChanged()"
                 [disabled]="addInProgress || subscribeInProgress || downloads.loading">
-                @for (vc of codecOptions; track vc.id) {
+                @for (vc of form.codecOptions; track vc.id) {
                   <option [ngValue]="vc.id">{{ vc.text }}</option>
                 }
               </select>
             </div>
           </div>
           }
-          <div [class]="optionColumnClass()">
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
-              @if (hasSubtitleSettings()) {
+              @if (form.hasSubtitleSettings()) {
                 <span class="input-group-text help-title" ngbPopover="Subtitle output format for captions mode." triggers="click" autoClose="outside" container="body">Format</span>
               } @else {
                 <span class="input-group-text">Format</span>
               }
               <select class="form-select"
                 name="format"
-                [(ngModel)]="format"
-                (change)="formatChanged()"
-                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !hasFormatChoice()">
-                @for (f of formatOptions; track f.id) {
+                [(ngModel)]="form.format"
+                (change)="form.formatChanged()"
+                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !form.hasFormatChoice()">
+                @for (f of form.formatOptions; track f.id) {
                   <option [ngValue]="f.id">{{ f.text }}</option>
                 }
               </select>
             </div>
           </div>
-          @if (qualities.length) {
-          <div [class]="optionColumnClass()">
+          @if (form.qualities.length) {
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text">Quality</span>
               <select class="form-select"
                 name="quality"
-                [(ngModel)]="quality"
-                (change)="qualityChanged()"
-                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !hasQualityChoice()">
-                @for (q of qualities; track q.id) {
+                [(ngModel)]="form.quality"
+                (change)="form.qualityChanged()"
+                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !form.hasQualityChoice()">
+                @for (q of form.qualities; track q.id) {
                   <option [ngValue]="q.id">{{ q.text }}</option>
                 }
               </select>
             </div>
           </div>
           }
-          @if (currentType()?.audio_tags) {
-          <div [class]="optionColumnClass()">
+          @if (form.currentType()?.audio_tags) {
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text help-title" ngbPopover="Tags and cover art written into the file. Format Auto with Tags None saves the audio exactly as the site serves it." triggers="click" autoClose="outside" container="body">Tags</span>
               <select class="form-select"
                 name="audioTags"
-                [ngModel]="displayedAudioTags()"
-                (ngModelChange)="audioTagsChanged($event)"
-                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !tagsSupported()">
-                @for (t of audioTagsOptions; track t.id) {
+                [ngModel]="form.displayedAudioTags()"
+                (ngModelChange)="form.audioTagsChanged($event)"
+                [disabled]="addInProgress || subscribeInProgress || downloads.loading || !form.tagsSupported()">
+                @for (t of form.audioTagsOptions; track t.id) {
                   <option [ngValue]="t.id">{{ t.text }}</option>
                 }
               </select>
             </div>
           </div>
           }
-          @if (currentType()?.subtitle_language) {
-          <div [class]="optionColumnClass()">
+          @if (form.currentType()?.subtitle_language) {
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text help-title" ngbPopover="Subtitle language (you can type any language code)." triggers="click" autoClose="outside" container="body">Language</span>
               <input class="form-control"
                 type="text"
                 list="subtitleLanguageOptions"
                 name="subtitleLanguage"
-                [(ngModel)]="subtitleLanguage"
-                (change)="subtitleLanguageChanged()"
+                [(ngModel)]="form.subtitleLanguage"
+                (change)="form.subtitleLanguageChanged()"
                 [disabled]="addInProgress || subscribeInProgress || downloads.loading"
                 placeholder="e.g. en, es, zh-Hans">
               <datalist id="subtitleLanguageOptions">
-                @for (lang of subtitleLanguages; track lang.id) {
+                @for (lang of form.subtitleLanguages; track lang.id) {
                   <option [value]="lang.id">{{ lang.text }}</option>
                 }
               </datalist>
             </div>
           </div>
           }
-          @if (currentType()?.subtitle_mode) {
-          <div [class]="optionColumnClass()">
+          @if (form.currentType()?.subtitle_mode) {
+          <div [class]="form.optionColumnClass()">
             <div class="input-group">
               <span class="input-group-text help-title" ngbPopover="Choose manual, auto, or fallback preference for captions mode." triggers="click" autoClose="outside" container="body">Subtitle Source</span>
               <select class="form-select"
                 name="subtitleMode"
-                [(ngModel)]="subtitleMode"
-                (change)="subtitleModeChanged()"
+                [(ngModel)]="form.subtitleMode"
+                (change)="form.subtitleModeChanged()"
                 [disabled]="addInProgress || subscribeInProgress || downloads.loading">
-                @for (mode of subtitleModes; track mode.id) {
+                @for (mode of form.subtitleModes; track mode.id) {
                   <option [ngValue]="mode.id">{{ mode.text }}</option>
                 }
               </select>
@@ -336,7 +253,7 @@
                       class="form-control"
                       placeholder="Default"
                       name="folder"
-                      [(ngModel)]="folder"
+                      [(ngModel)]="form.folder"
                       [ngbTypeahead]="searchFolder"
                       [editable]="!!downloads.configuration['CREATE_CUSTOM_DIRS']"
                       (focus)="folderFocus$.next($any($event.target).value)"
@@ -353,7 +270,7 @@
                       class="form-control"
                       placeholder="Default"
                       name="customNamePrefix"
-                      [(ngModel)]="customNamePrefix"
+                      [(ngModel)]="form.customNamePrefix"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
@@ -362,7 +279,7 @@
                     <div class="col-auto">
                       <div class="form-check form-switch">
                         <input class="form-check-input" type="checkbox" role="switch" id="checkbox-sponsorblock"
-                          name="sponsorblock" [(ngModel)]="sponsorblock" (change)="sponsorblockChanged()"
+                          name="sponsorblock" [(ngModel)]="form.sponsorblock" (change)="form.sponsorblockChanged()"
                           [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                         <label class="form-check-label" for="checkbox-sponsorblock"
                           ngbPopover="Cut out sponsor segments using SponsorBlock's crowd-sourced markers (YouTube only)."
@@ -372,31 +289,31 @@
                     <div class="col-auto">
                       <div class="form-check form-switch">
                         <input class="form-check-input" type="checkbox" role="switch" id="checkbox-split-chapters"
-                          name="splitByChapters" [(ngModel)]="splitByChapters" (change)="splitByChaptersChanged()"
+                          name="splitByChapters" [(ngModel)]="form.splitByChapters" (change)="form.splitByChaptersChanged()"
                           [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                         <label class="form-check-label" for="checkbox-split-chapters">Split by chapters</label>
                       </div>
                     </div>
-                    @if (splitByChapters) {
+                    @if (form.splitByChapters) {
                     <div class="col">
                       <div class="input-group">
                         <span class="input-group-text help-title" ngbPopover="Output template for chapter files." triggers="click" autoClose="outside" container="body">Template</span>
-                        <input type="text" class="form-control" name="chapterTemplate" [(ngModel)]="chapterTemplate"
-                          (change)="chapterTemplateChanged()" [disabled]="addInProgress || subscribeInProgress || downloads.loading">
+                        <input type="text" class="form-control" name="chapterTemplate" [(ngModel)]="form.chapterTemplate"
+                          (change)="form.chapterTemplateChanged()" [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                       </div>
                     </div>
                     }
                   </div>
                 </div>
-                @if (downloadType === 'video' || downloadType === 'audio') {
+                @if (form.downloadType === 'video' || form.downloadType === 'audio') {
                 <div class="col-md-6">
                   <div class="input-group">
                     <span class="input-group-text help-title" ngbPopover="Optional start time (seconds, M:SS, or H:MM:SS). Blank = from start or YouTube &t= in URL." triggers="click" autoClose="outside" container="body">Clip start</span>
                     <input type="text"
                       class="form-control"
                       name="clipStart"
-                      [(ngModel)]="clipStart"
-                      (change)="clipStartChanged()"
+                      [(ngModel)]="form.clipStart"
+                      (change)="form.clipStartChanged()"
                       placeholder="e.g. 2:26"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
@@ -407,8 +324,8 @@
                     <input type="text"
                       class="form-control"
                       name="clipEnd"
-                      [(ngModel)]="clipEnd"
-                      (change)="clipEndChanged()"
+                      [(ngModel)]="form.clipEnd"
+                      (change)="form.clipEndChanged()"
                       placeholder="e.g. 3:24"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
@@ -424,8 +341,8 @@
                     <span class="input-group-text help-title" ngbPopover="Automatically start downloads when added." triggers="click" autoClose="outside" container="body">Auto Start</span>
                     <select class="form-select"
                       name="autoStart"
-                      [(ngModel)]="autoStart"
-                      (change)="autoStartChanged()"
+                      [(ngModel)]="form.autoStart"
+                      (change)="form.autoStartChanged()"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                       <option [ngValue]="true">Yes</option>
                       <option [ngValue]="false">No</option>
@@ -441,7 +358,7 @@
                       placeholder="Default"
                       name="playlistItemLimit"
                       (keydown)="digitsOnly($event)"
-                      [(ngModel)]="playlistItemLimit"
+                      [(ngModel)]="form.playlistItemLimit"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
@@ -453,8 +370,8 @@
                       class="form-control"
                       name="checkIntervalMinutes"
                       (keydown)="digitsOnly($event)"
-                      [(ngModel)]="checkIntervalMinutes"
-                      (ngModelChange)="checkIntervalChanged()"
+                      [(ngModel)]="form.checkIntervalMinutes"
+                      (ngModelChange)="form.checkIntervalChanged()"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
@@ -495,12 +412,12 @@
                     <ng-select
                       class="flex-grow-1"
                       name="ytdlOptionsPresets"
-                      [items]="ytdlOptionPresetNames"
+                      [items]="form.ytdlOptionPresetNames"
                       [multiple]="true"
                       [closeOnSelect]="false"
                       placeholder="Default"
-                      [(ngModel)]="ytdlOptionsPresets"
-                      (ngModelChange)="ytdlOptionsPresetsChanged()"
+                      [(ngModel)]="form.ytdlOptionsPresets"
+                      (ngModelChange)="form.ytdlOptionsPresetsChanged()"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading" />
                   </div>
                 </div>
@@ -512,11 +429,11 @@
                       name="videoPassword"
                       autocomplete="new-password"
                       placeholder="Optional"
-                      [(ngModel)]="videoPassword"
+                      [(ngModel)]="form.videoPassword"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
-                @if (allowYtdlOptionsOverrides()) {
+                @if (form.allowYtdlOptionsOverrides()) {
                 <div class="col-12">
                   <div class="input-group">
                     <span class="input-group-text help-title" ngbPopover="Optional per-download yt-dlp overrides as a JSON object." triggers="click" autoClose="outside" container="body">Custom yt-dlp Options</span>
@@ -524,8 +441,8 @@
                       class="form-control"
                       placeholder='e.g. {"writesubtitles": true}'
                       name="ytdlOptionsOverrides"
-                      [(ngModel)]="ytdlOptionsOverrides"
-                      (change)="ytdlOptionsOverridesChanged()"
+                      [(ngModel)]="form.ytdlOptionsOverrides"
+                      (change)="form.ytdlOptionsOverridesChanged()"
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
@@ -536,39 +453,7 @@
               <div class="settings-section-label">Tools</div>
               <div class="row g-3">
                 <div class="col-md-4">
-                  <div class="action-group-label help-title" ngbPopover="Upload a cookies.txt file from your browser to authenticate restricted or private downloads." triggers="click" autoClose="outside" container="body">Cookies</div>
-                  <input type="file" id="cookie-upload" class="d-none" accept=".txt"
-                    (change)="onCookieFileSelect($event)"
-                    [disabled]="cookieUploadInProgress || addInProgress">
-                  <div class="btn-group w-100" role="group">
-                    <label class="btn mb-0"
-                      [class]="hasCookies ? 'btn cookie-active-btn mb-0' : 'btn cookie-btn mb-0'"
-                      [class.disabled]="cookieUploadInProgress || addInProgress"
-                      for="cookie-upload">
-                      @if (cookieUploadInProgress) {
-                        <span class="spinner-border spinner-border-sm me-2" role="status"></span>
-                      } @else {
-                        <fa-icon [icon]="faUpload" class="me-2" />
-                      }
-                      {{ hasCookies ? 'Replace Cookies' : 'Upload Cookies' }}
-                    </label>
-                    @if (hasCookies) {
-                      <button type="button" class="btn btn-outline-danger"
-                        (click)="deleteCookies()"
-                        [disabled]="cookieUploadInProgress || addInProgress"
-                        ngbTooltip="Remove uploaded cookies">
-                        <fa-icon [icon]="faTrashAlt" />
-                      </button>
-                    }
-                  </div>
-                  <div class="cookie-status" [class.active]="hasCookies">
-                    @if (hasCookies) {
-                      <fa-icon [icon]="faCheckCircle" class="me-1" />
-                      Cookies active
-                    } @else {
-                      No cookies configured
-                    }
-                  </div>
+                  <app-cookie-tools [disabled]="addInProgress" />
                 </div>
                 <div class="col-md-8">
                   <div class="action-group-label">Bulk Actions</div>
@@ -619,31 +504,6 @@
   <app-subscriptions-section />
 </main><!-- /.container -->
 
-<footer class="footer navbar-dark bg-dark py-3 mt-5">
-  <div class="container text-center">
-    @if (ytDlpVersion && metubeVersion) {
-      <div class="footer-content">
-        <div class="version-item">
-          <span class="version-label">yt-dlp</span>
-          <span class="version-value">{{ytDlpVersion}}</span>
-        </div>
-        <div class="version-item">
-          <span class="version-label">MeTube</span>
-          <span class="version-value">{{metubeVersion}}</span>
-        </div>
-        @if (ytDlpOptionsUpdateTime) {
-          <div class="version-item">
-            <span class="version-label">yt-dlp-options</span>
-            <span class="version-value">{{ytDlpOptionsUpdateTime}}</span>
-          </div>
-        }
-        <a href="https://github.com/alexta69/metube" target="_blank" class="github-link">
-          <fa-icon [icon]="faGithub" />
-          <span>GitHub</span>
-        </a>
-      </div>
-    }
-  </div>
-</footer>
+<app-footer />
 
 <app-toast-container />
