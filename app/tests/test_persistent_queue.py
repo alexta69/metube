@@ -499,35 +499,125 @@ class DeferredSavesTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(saves), 1)
         self.assertEqual(len(saves), 2)
 
-    async def test_a_canceled_block_leaves_the_file_alone(self):
-        # The server stopping while it is still restoring the saved queue:
-        # memory then holds fewer downloads than the file, and writing it out
-        # would drop the rest.
+    async def _cancel(self, task):
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+    async def _saved_then_restarted(self, urls):
         pq = self._queue()
-        urls = [f"http://example.com/{i}" for i in range(3)]
         for url in urls:
             await pq.put(_FakeDownload(_make_info(url)))
         restarted = PersistentQueue("queue", pq.legacy_path)
         self.addCleanup(restarted.close)
+        return restarted
+
+    async def test_a_canceled_restore_leaves_the_file_alone_for_good(self):
+        # The server stopping while it is still restoring the saved queue:
+        # memory then holds fewer downloads than the file, and writing it out
+        # would drop the rest.
+        urls = [f"http://example.com/{i}" for i in range(3)]
+        restarted = await self._saved_then_restarted(urls)
         saves = self._count_saves()
 
         async def restore():
-            async with restarted.deferred_saves():
+            async with restarted.deferred_saves(restoring=True):
                 await restarted.put(_FakeDownload(_make_info(urls[0])))
                 await asyncio.Event().wait()
 
-        restoring = asyncio.create_task(restore())
-        await asyncio.sleep(0.01)
-        restoring.cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await restoring
+        await self._cancel(asyncio.create_task(restore()))
+        self.assertEqual(saves, [])
+
+        # Nor does anything that happens in the server afterwards, as it stops.
+        await restarted.put(_FakeDownload(_make_info("http://example.com/late")))
+        restarted.close()
         self.assertEqual(saves, [])
         self.assertEqual(self._on_disk(restarted), urls)
 
-        # Had it been something else that was canceled, with the server
-        # running on, the next change takes the waiting ones to disk.
-        await restarted.put(_FakeDownload(_make_info(urls[1])))
-        self.assertEqual(saves, [urls[:2]])
+    async def test_nothing_writes_the_file_while_the_saved_downloads_are_restored(self):
+        # A cancel or a clear that arrives during the restore is a block of
+        # its own on the same queue. Ending, it wrote the part restored so
+        # far over the file, and a stop before the rest was back lost it.
+        urls = [f"http://example.com/{i}" for i in range(3)]
+        restarted = await self._saved_then_restarted(urls)
+        saves = self._count_saves()
+        go_on = asyncio.Event()
+
+        async def restore():
+            async with restarted.deferred_saves(restoring=True):
+                await restarted.put(_FakeDownload(_make_info(urls[0])))
+                await go_on.wait()
+                await restarted.put(_FakeDownload(_make_info(urls[1])))
+                await restarted.put(_FakeDownload(_make_info(urls[2])))
+
+        restoring = asyncio.create_task(restore())
+        await asyncio.sleep(0.01)
+        async with restarted.deferred_saves():
+            await restarted.delete(urls[0])
+        self.assertEqual(saves, [])
+        self.assertEqual(self._on_disk(restarted), urls)
+
+        go_on.set()
+        await restoring
+        self.assertEqual(saves, [urls[1:]])
+
+    async def test_close_writes_what_a_canceled_block_left_waiting(self):
+        # The server stopping while a playlist is being added: its items are
+        # in memory, some already downloading, and no later change will come
+        # to take them to disk.
+        pq = self._queue()
+        urls = [f"http://example.com/{i}" for i in range(3)]
+        await pq.put(_FakeDownload(_make_info(urls[0])))
+        saves = self._count_saves()
+
+        async def add_playlist():
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info(urls[1])))
+                await pq.put(_FakeDownload(_make_info(urls[2])))
+                await asyncio.Event().wait()
+
+        await self._cancel(asyncio.create_task(add_playlist()))
+        self.assertEqual(saves, [])
+
+        pq.close()
+        self.assertEqual(saves, [urls])
+        self.assertEqual(self._on_disk(pq), urls)
+
+    async def test_close_writes_a_block_that_has_not_been_canceled_yet(self):
+        # A background task, such as a subscription check adding what it
+        # found, is canceled only after the queues are closed.
+        pq = self._queue()
+        saves = self._count_saves()
+
+        async def add_playlist():
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info("http://example.com/found")))
+                await asyncio.Event().wait()
+
+        adding = asyncio.create_task(add_playlist())
+        await asyncio.sleep(0.01)
+        pq.close()
+        self.assertEqual(saves, [["http://example.com/found"]])
+
+        await self._cancel(adding)
+        self.assertEqual(saves, [["http://example.com/found"]])
+
+    async def test_the_next_change_writes_what_a_canceled_block_left_waiting(self):
+        # Something else than a stop canceled it, and the server runs on.
+        pq = self._queue()
+        saves = self._count_saves()
+
+        async def add_playlist():
+            async with pq.deferred_saves():
+                await pq.put(_FakeDownload(_make_info("http://example.com/0")))
+                await asyncio.Event().wait()
+
+        await self._cancel(asyncio.create_task(add_playlist()))
+        self.assertEqual(saves, [])
+
+        await pq.put(_FakeDownload(_make_info("http://example.com/1")))
+        self.assertEqual(saves, [["http://example.com/0", "http://example.com/1"]])
 
     async def test_a_failed_save_on_the_way_out_is_raised_and_retried_by_the_next(self):
         pq = self._queue()

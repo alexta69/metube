@@ -1297,6 +1297,92 @@ async def test_channel_without_a_tab_queues_each_tabs_videos(dq_env):
         assert download.info.entry["channel"] == "Odin"
 
 
+def _stored_urls(queue):
+    with open(queue.path, encoding="utf-8") as f:
+        return sorted(item["key"] for item in json.load(f)["items"])
+
+
+@pytest.mark.asyncio
+async def test_each_tab_of_a_channel_is_saved_before_the_next_is_begun(dq_env):
+    """The items of a playlist share one state write. Around a channel's tabs
+    that held back every change to the queue while each tab wrote its feed
+    files, and a server killed meanwhile had saved none of the tabs before."""
+    dq_env.OUTPUT_TEMPLATE_CHANNEL = "%(channel)s/%(title)s.%(ext)s"
+
+    def tab(name, video_ids):
+        return {
+            "_type": "playlist", "id": "UCabcd123", "channel_id": "UCabcd123", "channel": "Odin",
+            "title": f"Odin - {name}",
+            "entries": [
+                {"_type": "url", "id": vid, "title": vid, "url": f"https://example.com/watch?v={vid}"}
+                for vid in video_ids
+            ],
+        }
+
+    def fake_extract(self, _url, *_args, **_kwargs):
+        return {
+            "_type": "playlist", "id": "@odin", "channel_id": "UCabcd123", "channel": "Odin", "title": "Odin",
+            "entries": [tab("Videos", ["v1", "v2"]), tab("Shorts", ["s1"])],
+        }
+
+    dq = DownloadQueue(dq_env, AsyncMock())
+    seen = {}
+
+    async def write_feed_metadata(self, entry, _etype, _options):
+        seen[entry["title"]] = (self.pending._deferring, _stored_urls(self.pending) if os.path.exists(self.pending.path) else [])
+
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", fake_extract), \
+            patch.object(DownloadQueue, "_DownloadQueue__write_feed_metadata", write_feed_metadata):
+        result = await dq.add("https://www.youtube.com/@odin", DownloadOptions(auto_start=False))
+
+    assert result["status"] == "ok"
+    assert seen == {
+        "Odin": (0, []),
+        "Odin - Videos": (0, []),
+        "Odin - Shorts": (0, ["https://example.com/watch?v=v1", "https://example.com/watch?v=v2"]),
+    }
+    assert _stored_urls(dq.pending) == [f"https://example.com/watch?v={vid}" for vid in ("s1", "v1", "v2")]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_partway_through_the_restore_keeps_every_saved_download(dq_env):
+    """While the saved downloads are being put back, memory holds fewer of
+    them than the file. Closing the queues writes what a stop cut short, but
+    not that."""
+    urls = [f"https://example.com/watch?v={i}" for i in range(3)]
+    first = DownloadQueue(dq_env, AsyncMock())
+    for i, url in enumerate(urls):
+        entry = {"_type": "video", "id": f"vid{i}", "title": f"Video {i}", "url": url, "webpage_url": url}
+        await first.add_entry(entry, DownloadOptions(auto_start=False))
+    assert _stored_urls(first.pending) == urls
+
+    second = DownloadQueue(dq_env, AsyncMock())
+    add_download = second._DownloadQueue__add_download
+    stuck = asyncio.Event()
+
+    async def add_one_then_hang(info, auto_start):
+        if second.pending.exists(urls[0]):
+            stuck.set()
+            await asyncio.Event().wait()
+        return await add_download(info, auto_start)
+
+    with patch.object(second, "_DownloadQueue__add_download", add_one_then_hang):
+        restoring = asyncio.create_task(second._DownloadQueue__import_pending())
+        await stuck.wait()
+        assert [url for url, _ in second.pending.items()] == urls[:1]
+        # As the server stops: the queues are closed, then what is left
+        # running is canceled.
+        second.close()
+        restoring.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await restoring
+
+    assert _stored_urls(second.pending) == urls
+    third = DownloadQueue(dq_env, AsyncMock())
+    await third._DownloadQueue__import_pending()
+    assert sorted(url for url, _ in third.pending.items()) == urls
+
+
 @pytest.mark.asyncio
 async def test_add_merges_global_preset_and_override_options(dq_env):
     notifier = AsyncMock()

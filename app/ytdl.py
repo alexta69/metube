@@ -1435,10 +1435,13 @@ class PersistentQueue:
         # without this two callers could interleave between changing self.dict
         # and persisting it, and a rollback could revert the wrong entry.
         self._lock = asyncio.Lock()
-        # For deferred_saves(): how many of its blocks are open, and whether
-        # a change made inside one has yet to be written.
+        # For deferred_saves(): how many of its blocks are open, whether a
+        # change made inside one has yet to be written, and whether the saved
+        # downloads are still being restored, so that memory holds fewer than
+        # the file does and must not be written over it.
         self._deferring = 0
         self._unsaved = False
+        self._restoring = False
 
     def load(self):
         for k, v in self.saved_items():
@@ -1494,7 +1497,7 @@ class PersistentQueue:
 
         Called with the lock held.
         """
-        if self._deferring:
+        if self._deferring or self._restoring:
             self._unsaved = True
             # The write is where a change lets other tasks run. Keep that: a
             # long run of changes would otherwise hold up the whole server,
@@ -1505,11 +1508,11 @@ class PersistentQueue:
 
     async def _save_unsaved(self):
         async with self._lock:
-            if self._unsaved:
+            if self._unsaved and not self._restoring:
                 await self._save_dict_async()
 
     @contextlib.asynccontextmanager
-    async def deferred_saves(self):
+    async def deferred_saves(self, *, restoring=False):
         """Write the changes made inside the block once, when it ends.
 
         Each write is of the whole queue, so an operation on many downloads
@@ -1524,20 +1527,31 @@ class PersistentQueue:
 
         A change that waited is not taken back if its write fails, unlike one
         made outside a block: by then its download may be running. The
-        failure is raised from the block, and the next write retries. A block
-        that is canceled does not write; the next change to the queue does.
+        failure is raised from the block, and the next write retries.
+
+        A block that is canceled does not write as it ends: that is most
+        likely the server stopping, when a write started from a canceled
+        task may not be let finish. Its changes are written by close(), or
+        by the next change if the server runs on.
+
+        ``restoring`` is for the block that puts the saved downloads back at
+        start. Until it ends memory holds fewer downloads than the file, so
+        nothing writes the file meanwhile, another block ending included. If
+        it is canceled the server is stopping partway through, and the file
+        is left as it is for the next start: close() does not write it.
         """
         self._deferring += 1
+        if restoring:
+            self._restoring = True
         try:
             yield
         except asyncio.CancelledError:
-            # Most likely the server stopping. If that is partway through
-            # restoring the saved queue, memory holds fewer downloads than
-            # the file does: leave the file to the next start.
             self._deferring -= 1
             raise
         except BaseException:
             self._deferring -= 1
+            if restoring:
+                self._restoring = False
             try:
                 await self._save_unsaved()
             except Exception:
@@ -1545,6 +1559,8 @@ class PersistentQueue:
             raise
         else:
             self._deferring -= 1
+            if restoring:
+                self._restoring = False
             await self._save_unsaved()
 
     def _compact_stored_item(self, item):
@@ -1642,6 +1658,16 @@ class PersistentQueue:
         # wait=True so a write already in flight reaches disk before the
         # process exits; there is at most one, and it is the newest state.
         self._store_executor.shutdown(wait=True)
+        # Unless changes are still waiting in a deferred_saves() block that
+        # the stop cut short, or has yet to cancel: a playlist being added,
+        # and whatever else changed in this queue meanwhile. Nothing would
+        # write them later.
+        if self._unsaved and not self._restoring:
+            try:
+                self.store.save({"items": self._serialize_items()})
+                self._unsaved = False
+            except Exception:
+                log.exception("PersistentQueue:%s could not save its state", self.identifier)
 
 class DownloadQueue:
     def __init__(self, config, notifier):
@@ -1679,12 +1705,12 @@ class DownloadQueue:
 
     async def __import_queue(self):
         # done as well: a download that can no longer be restored goes there.
-        async with self.queue.deferred_saves(), self.done.deferred_saves():
+        async with self.queue.deferred_saves(restoring=True), self.done.deferred_saves():
             for k, v in self.queue.saved_items():
                 await self.__import_saved(v, True)
 
     async def __import_pending(self):
-        async with self.pending.deferred_saves(), self.done.deferred_saves():
+        async with self.pending.deferred_saves(restoring=True), self.done.deferred_saves():
             for k, v in self.pending.saved_items():
                 await self.__import_saved(v, False)
 
@@ -2194,8 +2220,12 @@ class DownloadQueue:
                 log.info(f'Item limit is set. Processing only first {playlist_item_limit} entries')
                 entries = entries[:playlist_item_limit]
             # One state write for the items, not one each (see deferred_saves).
+            # Not around a playlist of playlists, though: each of those writes
+            # its own feed files and saves its own items, and a block around
+            # them all would hold back every change to the queue while it does.
             target = self.queue if options.auto_start is True else self.pending
-            async with target.deferred_saves():
+            nested = any(etr.get('_type') == 'playlist' and etr.get('entries') is not None for etr in entries)
+            async with contextlib.nullcontext() if nested else target.deferred_saves():
                 for index, etr in enumerate(entries, start=1):
                     if _add_gen is not None and self._add_generation != _add_gen:
                         log.info(f'Playlist add canceled after processing {len(already)} entries')
