@@ -110,7 +110,14 @@ class MusicMetadataPreProcessor(PostProcessor):
                 self._source_entry.get('n_entries'),
             )
             if number is not None:
-                info['track_number'] = f'{number}/{total}' if total is not None else number
+                # track_number stays a number: filename templates format it
+                # (%(track_number)02d), and "7/12" there comes out as "NA".
+                info['track_number'] = number
+                # The total goes to the file's tag alone. yt-dlp's metadata
+                # step writes a meta_<name> field as the tag <name>, in place
+                # of what it would take from track_number.
+                if total is not None and not _has_value(info.get('meta_track')):
+                    info['meta_track'] = f'{number}/{total}'
 
             if not _has_value(info.get('album')):
                 album = self._source_entry.get('album') or self._source_entry.get(
