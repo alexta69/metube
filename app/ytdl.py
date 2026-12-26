@@ -1691,6 +1691,10 @@ class DownloadQueue:
         # a playlist re-queue an item the user had just canceled.
         self._canceled_urls = set()
         self._adds_in_flight = 0
+        # Streams the user canceled while they were live or still scheduled.
+        # Subscriptions offer a stream again at every check while it is live,
+        # so without this a cancel only lasts until the next check (#1155).
+        self._canceled_streams = set()
         self._scheduled_probe_at: dict[str, float] = {}
         self._scheduled_probe_failures: dict[str, int] = {}
         self._live_monitor_task: Optional[asyncio.Task] = None
@@ -2249,6 +2253,9 @@ class DownloadQueue:
             if key in self._canceled_urls:
                 log.info(f'Skipping canceled URL: {entry.get("title") or key}')
                 return {'status': 'ok'}
+            # Here rather than in add(): the URL typed by the user can be
+            # another one than the stream was queued under.
+            self._canceled_streams.discard(key)
             if self.queue.exists(key) or self.pending.exists(key):
                 # Surface the skip instead of silently no-op'ing, and avoid
                 # clobbering an existing pending entry's options with a
@@ -2381,7 +2388,13 @@ class DownloadQueue:
         return await self.add(info.url, options, retry_entry=info.entry)
 
     async def add_entry(self, entry, options: DownloadOptions):
+        """Add an entry that a subscription check found."""
         normalized_entry = copy.deepcopy(entry) if isinstance(entry, dict) else entry
+        if normalized_entry:
+            url = normalized_entry.get('webpage_url') or normalized_entry.get('url')
+            if url in self._canceled_streams:
+                log.info(f'Skipping canceled stream: {normalized_entry.get("title") or url}')
+                return {'status': 'ok'}
         return await self.__add_entry(normalized_entry, options, set(), None)
 
     async def start_pending(self, ids):
@@ -2422,6 +2435,9 @@ class DownloadQueue:
                 # next time a subscription or an add offered it.
                 if self._adds_in_flight:
                     self._canceled_urls.add(id)
+                for queue in (self.pending, self.queue):
+                    if queue.exists(id) and getattr(queue.get(id).info, 'live_status', None) in ('is_live', 'is_upcoming'):
+                        self._canceled_streams.add(id)
                 if self.pending.exists(id):
                     await self.pending.delete(id)
                     await self.notifier.canceled(id)
