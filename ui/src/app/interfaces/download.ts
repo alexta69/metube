@@ -9,6 +9,7 @@ export interface Download {
   format: string;
   folder: string;
   custom_name_prefix: string;
+  custom_filename?: string;
   playlist_item_limit: number;
   split_by_chapters?: boolean;
   sponsorblock?: boolean;
