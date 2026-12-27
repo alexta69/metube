@@ -1061,6 +1061,7 @@ def parse_download_options(post: dict) -> tuple[str, DownloadOptions]:
     url = str(url).strip()
     folder = _str_field(post, 'folder', None)
     custom_name_prefix = _str_field(post, 'custom_name_prefix', '')
+    custom_filename = _str_field(post, 'custom_filename', '')
     playlist_item_limit = _playlist_item_limit_field(post)
     auto_start = _bool_field(post, 'auto_start', True)
     split_by_chapters = _bool_field(post, 'split_by_chapters', False)
@@ -1143,6 +1144,7 @@ def parse_download_options(post: dict) -> tuple[str, DownloadOptions]:
         quality=quality,
         folder=folder,
         custom_name_prefix=custom_name_prefix,
+        custom_filename=custom_filename,
         playlist_item_limit=playlist_item_limit,
         auto_start=auto_start,
         split_by_chapters=split_by_chapters,

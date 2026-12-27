@@ -25,6 +25,7 @@ class DownloadOptions:
     quality: str = 'best'
     folder: Optional[str] = None
     custom_name_prefix: str = ''
+    custom_filename: str = ''
     playlist_item_limit: int = 0
     auto_start: bool = True
     split_by_chapters: bool = False

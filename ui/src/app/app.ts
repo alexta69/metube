@@ -194,6 +194,7 @@ export class App implements OnInit, OnDestroy {
             this.toasts.error(r.msg || 'Subscribe failed');
           } else {
             this.addUrl = '';
+            this.form.customFilename = '';
             this.titleRegex = '';
             this.skipSubscriberOnly = false;
           }

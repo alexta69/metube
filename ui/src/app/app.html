@@ -274,6 +274,17 @@
                       [disabled]="addInProgress || subscribeInProgress || downloads.loading">
                   </div>
                 </div>
+                <div class="col-md-12">
+                  <div class="input-group">
+                    <span class="input-group-text help-title" ngbPopover="Override the entire downloaded filename (without file extension). Leave blank to use the video title." triggers="click" autoClose="outside" container="body">Custom File Name</span>
+                    <input type="text"
+                      class="form-control"
+                      placeholder="Optional (e.g. Show Name S01E01 — no extension)"
+                      name="customFilename"
+                      [(ngModel)]="form.customFilename"
+                      [disabled]="addInProgress || subscribeInProgress || downloads.loading">
+                  </div>
+                </div>
                 <div class="col-12">
                   <div class="row g-2 align-items-center">
                     <div class="col-auto">

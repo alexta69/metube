@@ -42,6 +42,7 @@ export class DownloadForm {
   format: string;
   folder!: string;
   customNamePrefix!: string;
+  customFilename = '';
   autoStart: boolean;
   playlistItemLimit!: number;
   splitByChapters: boolean;
@@ -425,6 +426,7 @@ export class DownloadForm {
       // a download that names a folder.
       folder: this.downloads.configuration['CUSTOM_DIRS'] ? this.folder : '',
       customNamePrefix: this.customNamePrefix,
+      customFilename: this.customFilename,
       playlistItemLimit: this.playlistItemLimit,
       autoStart: this.autoStart,
       splitByChapters: this.splitByChapters,

@@ -624,6 +624,7 @@ _DOWNLOAD_INFO_DEFAULTS: dict[str, Any] = {
     "codec": "auto",
     "folder": "",
     "custom_name_prefix": "",
+    "custom_filename": "",
     "playlist_item_limit": 0,
     "split_by_chapters": False,
     "sponsorblock": False,
@@ -708,6 +709,7 @@ class DownloadInfo:
         sponsorblock=False,
         audio_tags='with_cover',
         video_password=None,
+        custom_filename="",
     ):
         self.id = id if len(custom_name_prefix) == 0 else _join_prefix(custom_name_prefix, id)
         self.title = title if len(custom_name_prefix) == 0 else _join_prefix(custom_name_prefix, title)
@@ -718,6 +720,9 @@ class DownloadInfo:
         self.format = format
         self.folder = folder
         self.custom_name_prefix = custom_name_prefix
+        self.custom_filename = custom_filename or ""
+        if self.custom_filename:
+            self.title = self.custom_filename
         self.msg = self.percent = self.speed = self.eta = None
         # 'pending' means "waiting for the user to press Start" — an item added
         # with auto_start=False, sitting in self.pending. A download that is in
@@ -821,6 +826,7 @@ _PERSISTED_DOWNLOAD_FIELDS = (
     "format",
     "folder",
     "custom_name_prefix",
+    "custom_filename",
     "playlist_item_limit",
     "split_by_chapters",
     "sponsorblock",
@@ -2061,7 +2067,12 @@ class DownloadQueue:
                 output = self.config.OUTPUT_TEMPLATE_CHANNEL
             sanitized = {k: _sanitize_path_component(v) for k, v in entry.items()}
             output = _resolve_outtmpl_fields(output, sanitized, ('channel',))
-        if len(dl.custom_name_prefix):
+        custom_filename = (getattr(dl, 'custom_filename', '') or '').strip()
+        if custom_filename:
+            safe_name = _sanitize_path_component(custom_filename).strip('.').replace('%', '%%')
+            if safe_name:
+                output = f'{safe_name}.%(ext)s'
+        elif len(dl.custom_name_prefix):
             if feed_item:
                 output = _prefix_outtmpl_basename(output, dl.custom_name_prefix)
             else:

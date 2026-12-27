@@ -33,6 +33,7 @@ export interface AddDownloadPayload {
   format: string;
   folder: string;
   customNamePrefix: string;
+  customFilename?: string;
   playlistItemLimit: number;
   autoStart: boolean;
   splitByChapters: boolean;
@@ -209,6 +210,7 @@ export class DownloadsService {
       format: payload.format,
       folder: payload.folder,
       custom_name_prefix: payload.customNamePrefix,
+      custom_filename: payload.customFilename?.trim() || '',
       playlist_item_limit: payload.playlistItemLimit,
       auto_start: payload.autoStart,
       split_by_chapters: payload.splitByChapters,
