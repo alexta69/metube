@@ -868,16 +868,19 @@ describe('App', () => {
       app.form.downloadTypeChanged();
       app.form.format = 'flac';
       app.form.formatChanged();
+      (app as unknown as { cdr: { markForCheck: () => void } }).cdr.markForCheck();
       await render(fixture);
       expect(select(fixture, 'quality')?.disabled).toBe(true);
 
       app.form.format = 'mp3';
       app.form.formatChanged();
+      (app as unknown as { cdr: { markForCheck: () => void } }).cdr.markForCheck();
       await render(fixture);
       expect(select(fixture, 'quality')?.disabled).toBe(false);
 
       app.form.downloadType = 'thumbnail';
       app.form.downloadTypeChanged();
+      (app as unknown as { cdr: { markForCheck: () => void } }).cdr.markForCheck();
       await render(fixture);
       expect(select(fixture, 'format')?.disabled).toBe(true);
       expect(select(fixture, 'format')?.selectedOptions[0]?.textContent?.trim()).toBe('JPG');
@@ -1685,6 +1688,47 @@ describe('App', () => {
       expect(chooseSpy.mock.calls[0][0]).toContain('2 items');
       expect(delSpy).toHaveBeenCalledTimes(1);
       expect(delSpy).toHaveBeenCalledWith('done', ['u1', 'u2'], true);
+    });
+  });
+
+  describe('custom CSS', () => {
+    afterEach(() => {
+      document.getElementById('metube-custom-css')?.remove();
+    });
+
+    it('injects a custom css link element when CUSTOM_CSS is configured', () => {
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      downloads.configurationChanged.next({ CUSTOM_CSS: 'custom.css' });
+      fixture.detectChanges();
+
+      const link = document.getElementById('metube-custom-css') as HTMLLinkElement | null;
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute('href')).toBe('custom.css');
+      expect(link?.getAttribute('rel')).toBe('stylesheet');
+    });
+
+    it('uses external url as href when CUSTOM_CSS is a URL', () => {
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      downloads.configurationChanged.next({ CUSTOM_CSS: 'https://example.com/theme.css' });
+      fixture.detectChanges();
+
+      const link = document.getElementById('metube-custom-css') as HTMLLinkElement | null;
+      expect(link).not.toBeNull();
+      expect(link?.getAttribute('href')).toBe('https://example.com/theme.css');
+    });
+
+    it('removes custom css link element when CUSTOM_CSS is cleared', () => {
+      const fixture = TestBed.createComponent(App);
+      fixture.detectChanges();
+      downloads.configurationChanged.next({ CUSTOM_CSS: 'custom.css' });
+      fixture.detectChanges();
+      expect(document.getElementById('metube-custom-css')).not.toBeNull();
+
+      downloads.configurationChanged.next({ CUSTOM_CSS: '' });
+      fixture.detectChanges();
+      expect(document.getElementById('metube-custom-css')).toBeNull();
     });
   });
 

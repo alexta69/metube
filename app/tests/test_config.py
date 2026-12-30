@@ -168,6 +168,63 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("YTDL_OPTIONS", safe)
         self.assertNotIn("HOST", safe)
         self.assertEqual(safe["ALLOW_YTDL_OPTIONS_OVERRIDES"], False)
+        self.assertEqual(safe["SERVER_NAME"], "MeTube")
+        self.assertEqual(safe["CUSTOM_LOGO"], "")
+        self.assertEqual(safe["CUSTOM_CSS"], "")
+
+    def test_server_name_default_is_metube(self):
+        with patch.dict(os.environ, _base_env(), clear=False):
+            c = Config()
+        self.assertEqual(c.SERVER_NAME, "MeTube")
+        self.assertEqual(c.frontend_safe()["SERVER_NAME"], "MeTube")
+
+    def test_server_name_configured(self):
+        with patch.dict(os.environ, _base_env(SERVER_NAME="My Downloader"), clear=False):
+            c = Config()
+        self.assertEqual(c.SERVER_NAME, "My Downloader")
+        self.assertEqual(c.frontend_safe()["SERVER_NAME"], "My Downloader")
+
+    def test_custom_name_alias_sets_server_name(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_NAME="Custom Title"), clear=False):
+            c = Config()
+        self.assertEqual(c.SERVER_NAME, "Custom Title")
+        self.assertEqual(c.frontend_safe()["SERVER_NAME"], "Custom Title")
+
+    def test_custom_logo_file_path_mapped_to_custom_logo_route(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_LOGO="/var/logo.png"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_LOGO, "/var/logo.png")
+        self.assertEqual(c.frontend_safe()["CUSTOM_LOGO"], "custom_logo")
+
+    def test_custom_image_path_alias(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_IMAGE_PATH="logo.svg"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_LOGO, "logo.svg")
+        self.assertEqual(c.frontend_safe()["CUSTOM_LOGO"], "custom_logo")
+
+    def test_custom_logo_url_preserved_in_frontend_safe(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_LOGO="https://example.com/logo.png"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_LOGO, "https://example.com/logo.png")
+        self.assertEqual(c.frontend_safe()["CUSTOM_LOGO"], "https://example.com/logo.png")
+
+    def test_custom_css_file_path_mapped_to_custom_css_route(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_CSS="/var/style.css"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_CSS, "/var/style.css")
+        self.assertEqual(c.frontend_safe()["CUSTOM_CSS"], "custom.css")
+
+    def test_custom_css_file_alias(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_CSS_FILE="my.css"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_CSS, "my.css")
+        self.assertEqual(c.frontend_safe()["CUSTOM_CSS"], "custom.css")
+
+    def test_custom_css_url_preserved_in_frontend_safe(self):
+        with patch.dict(os.environ, _base_env(CUSTOM_CSS="https://example.com/theme.css"), clear=False):
+            c = Config()
+        self.assertEqual(c.CUSTOM_CSS, "https://example.com/theme.css")
+        self.assertEqual(c.frontend_safe()["CUSTOM_CSS"], "https://example.com/theme.css")
 
     def test_default_folder_empty_by_default(self):
         with patch.dict(os.environ, _base_env(), clear=False):

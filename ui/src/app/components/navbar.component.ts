@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, OnDestroy, OnInit, inject } from '@angular/core';
+import { Title } from '@angular/platform-browser';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FontAwesomeModule } from '@fortawesome/angular-fontawesome';
 import { NgbModule } from '@ng-bootstrap/ng-bootstrap';
@@ -23,6 +24,10 @@ export class NavbarComponent implements OnInit, OnDestroy {
   private cookieService = inject(CookieService);
   private cdr = inject(ChangeDetectorRef);
   private destroyRef = inject(DestroyRef);
+  private titleService = inject(Title);
+
+  serverName = 'MeTube';
+  logoUrl = 'assets/icons/android-chrome-192x192.png';
 
   activeDownloads = 0;
   queuedDownloads = 0;
@@ -52,10 +57,17 @@ export class NavbarComponent implements OnInit, OnDestroy {
     this.activeTheme = this.getPreferredTheme();
     // Entries that were loaded before this component was created.
     this.updateMetrics();
+    this.updateBranding(this.downloads.configuration ?? {});
     merge(this.downloads.queueChanged, this.downloads.doneChanged, this.downloads.updated)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
         this.updateMetrics();
+        this.cdr.markForCheck();
+      });
+    this.downloads.configurationChanged
+      ?.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((config) => {
+        this.updateBranding(config);
         this.cdr.markForCheck();
       });
   }
@@ -123,5 +135,21 @@ export class NavbarComponent implements OnInit, OnDestroy {
     this.completedDownloads = completed;
     this.failedDownloads = failed;
     this.totalSpeed = speed;
+  }
+
+  private updateBranding(config: Record<string, unknown>) {
+    if (config['SERVER_NAME'] && typeof config['SERVER_NAME'] === 'string' && config['SERVER_NAME'].trim()) {
+      this.serverName = config['SERVER_NAME'].trim();
+    } else {
+      this.serverName = 'MeTube';
+    }
+    this.titleService.setTitle(this.serverName);
+
+    if (config['CUSTOM_LOGO'] && typeof config['CUSTOM_LOGO'] === 'string' && config['CUSTOM_LOGO'].trim()) {
+      const logo = config['CUSTOM_LOGO'].trim();
+      this.logoUrl = (logo.startsWith('http://') || logo.startsWith('https://') || logo.startsWith('//') || logo.startsWith('data:') || logo.startsWith('blob:')) ? logo : 'custom_logo';
+    } else {
+      this.logoUrl = 'assets/icons/android-chrome-192x192.png';
+    }
   }
 }

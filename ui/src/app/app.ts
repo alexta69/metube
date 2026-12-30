@@ -95,8 +95,12 @@ export class App implements OnInit, OnDestroy {
   ngOnInit() {
     this.downloads.configurationChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((config) => {
       this.form.applyConfiguration(config);
+      this.applyCustomCss(config['CUSTOM_CSS']);
       this.cdr.markForCheck();
     });
+    if (this.downloads.configuration?.['CUSTOM_CSS']) {
+      this.applyCustomCss(this.downloads.configuration['CUSTOM_CSS']);
+    }
     this.getYtdlOptionPresets();
     // The server reloads its presets file when it changes: fetch the names again.
     this.downloads.ytdlOptionPresetsChanged.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
@@ -154,6 +158,25 @@ export class App implements OnInit, OnDestroy {
       this.toasts.error(problem);
     }
     return !problem;
+  }
+
+  private applyCustomCss(customCss: unknown) {
+    const existing = document.getElementById('metube-custom-css');
+    if (customCss && typeof customCss === 'string' && customCss.trim()) {
+      const css = customCss.trim();
+      const href = (css.startsWith('http://') || css.startsWith('https://') || css.startsWith('//')) ? css : 'custom.css';
+      if (existing) {
+        existing.setAttribute('href', href);
+      } else {
+        const link = document.createElement('link');
+        link.id = 'metube-custom-css';
+        link.rel = 'stylesheet';
+        link.href = href;
+        document.head.appendChild(link);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
   }
 
   addSubscription() {

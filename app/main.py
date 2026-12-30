@@ -147,6 +147,9 @@ class Config:
         'KEYFILE': '',
         'BASE_DIR': '',
         'DEFAULT_THEME': 'auto',
+        'SERVER_NAME': '',
+        'CUSTOM_LOGO': '',
+        'CUSTOM_CSS': '',
         'MAX_CONCURRENT_DOWNLOADS': '3',
         'LOGLEVEL': 'INFO',
         'ENABLE_ACCESSLOG': 'false',
@@ -251,6 +254,30 @@ class Config:
             if not getattr(self, attr).strip():
                 setattr(self, attr, self._DEFAULTS[attr])
 
+        custom_name = (
+            self.SERVER_NAME.strip()
+            or os.environ.get('CUSTOM_NAME', '').strip()
+            or os.environ.get('CUSTOM_TITLE', '').strip()
+            or os.environ.get('SITE_NAME', '').strip()
+        )
+        self.SERVER_NAME = custom_name or 'MeTube'
+
+        custom_logo = (
+            self.CUSTOM_LOGO.strip()
+            or os.environ.get('CUSTOM_IMAGE_PATH', '').strip()
+            or os.environ.get('CUSTOM_IMAGE', '').strip()
+            or os.environ.get('CUSTOM_LOGO_FILE', '').strip()
+            or os.environ.get('CUSTOM_LOGO_PATH', '').strip()
+        )
+        self.CUSTOM_LOGO = custom_logo
+
+        custom_css = (
+            self.CUSTOM_CSS.strip()
+            or os.environ.get('CUSTOM_CSS_FILE', '').strip()
+            or os.environ.get('CUSTOM_CSS_PATH', '').strip()
+        )
+        self.CUSTOM_CSS = custom_css
+
         if parseLogLevel(self.LOGLEVEL) is None:
             log.error(
                 'Environment variable "LOGLEVEL" must be one of DEBUG, INFO, WARNING, ERROR, '
@@ -346,6 +373,9 @@ class Config:
         'SUBSCRIPTION_DEFAULT_CHECK_INTERVAL',
         'ALLOW_YTDL_OPTIONS_OVERRIDES',
         'DELETE_FILE_ON_TRASHCAN',
+        'SERVER_NAME',
+        'CUSTOM_LOGO',
+        'CUSTOM_CSS',
     )
 
     def frontend_safe(self) -> dict:
@@ -354,7 +384,14 @@ class Config:
         Sensitive or server-only keys (YTDL_OPTIONS, file-system paths, TLS
         settings, etc.) are intentionally excluded.
         """
-        return {k: getattr(self, k) for k in self._FRONTEND_KEYS}
+        res = {k: getattr(self, k) for k in self._FRONTEND_KEYS}
+        if self.CUSTOM_LOGO:
+            if not self.CUSTOM_LOGO.startswith(('http://', 'https://', '//', 'data:', 'blob:')):
+                res['CUSTOM_LOGO'] = 'custom_logo'
+        if self.CUSTOM_CSS:
+            if not self.CUSTOM_CSS.startswith(('http://', 'https://', '//')):
+                res['CUSTOM_CSS'] = 'custom.css'
+        return res
 
     def _env_json(self, key: str):
         """The JSON in an environment variable, parsed afresh (a reload reads the
@@ -1582,6 +1619,30 @@ async def version(request):
         "yt-dlp": yt_dlp_version,
         "version": os.getenv("METUBE_VERSION", "dev")
     })
+
+@routes.get(config.URL_PREFIX + 'custom_logo')
+async def custom_logo(request):
+    if not config.CUSTOM_LOGO:
+        return web.HTTPNotFound()
+    if config.CUSTOM_LOGO.startswith(('http://', 'https://', '//', 'data:', 'blob:')):
+        return web.HTTPFound(config.CUSTOM_LOGO)
+    logo_path = os.path.join(config.BASE_DIR, config.CUSTOM_LOGO) if not os.path.isabs(config.CUSTOM_LOGO) else config.CUSTOM_LOGO
+    if not os.path.isfile(logo_path):
+        log.warning(f'Custom logo file not found: {logo_path}')
+        return web.HTTPNotFound()
+    return web.FileResponse(logo_path)
+
+@routes.get(config.URL_PREFIX + 'custom.css')
+async def custom_css(request):
+    if not config.CUSTOM_CSS:
+        return web.HTTPNotFound()
+    if config.CUSTOM_CSS.startswith(('http://', 'https://', '//')):
+        return web.HTTPFound(config.CUSTOM_CSS)
+    css_path = os.path.join(config.BASE_DIR, config.CUSTOM_CSS) if not os.path.isabs(config.CUSTOM_CSS) else config.CUSTOM_CSS
+    if not os.path.isfile(css_path):
+        log.warning(f'Custom CSS file not found: {css_path}')
+        return web.HTTPNotFound()
+    return web.FileResponse(css_path)
 
 if config.URL_PREFIX != '/':
     @routes.get('/')

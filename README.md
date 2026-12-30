@@ -49,6 +49,9 @@ MeTube is configured with environment variables: `-e NAME=value` on the `docker 
 | `LOGLEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` or `NONE`. |
 | `ENABLE_ACCESSLOG` | `false` | Log every HTTP request. |
 | `DEFAULT_THEME` | `auto` | UI theme: `light`, `dark`, or `auto` to follow the system. |
+| `SERVER_NAME` | `MeTube` | Name shown in the page title and navbar. `CUSTOM_NAME` also works. |
+| `CUSTOM_LOGO` | | Path or URL to a custom logo image for the navbar. `CUSTOM_IMAGE_PATH` also works. |
+| `CUSTOM_CSS` | | Path or URL to a custom CSS file to override default UI styles. `CUSTOM_CSS_FILE` also works. |
 
 ### Downloads
 
