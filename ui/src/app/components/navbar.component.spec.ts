@@ -13,6 +13,8 @@ describe('NavbarComponent', () => {
     queueChanged: Subject<void>;
     doneChanged: Subject<void>;
     updated: Subject<void>;
+    configuration: Record<string, unknown>;
+    configurationChanged: Subject<Record<string, unknown>>;
   };
   let prefersDark: boolean;
   const matchMediaBefore = Object.getOwnPropertyDescriptor(window, 'matchMedia');
@@ -34,6 +36,8 @@ describe('NavbarComponent', () => {
       queueChanged: new Subject<void>(),
       doneChanged: new Subject<void>(),
       updated: new Subject<void>(),
+      configuration: {},
+      configurationChanged: new Subject<Record<string, unknown>>(),
     };
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -123,5 +127,49 @@ describe('NavbarComponent', () => {
     expect(cookies.get('metube_theme')).toBe('dark');
     expect(document.documentElement.getAttribute('data-bs-theme')).toBe('dark');
     expect(navbar.activeTheme?.id).toBe('dark');
+  });
+
+  it('displays default server name and logo when no configuration is set', () => {
+    const fixture = create();
+    const brand = (fixture.nativeElement as HTMLElement).querySelector('.navbar-brand');
+    const img = brand?.querySelector('img');
+
+    expect(brand?.textContent?.trim()).toBe('MeTube');
+    expect(img?.getAttribute('src')).toBe('assets/icons/android-chrome-192x192.png');
+    expect(img?.getAttribute('alt')).toBe('MeTube Logo');
+    expect(document.title).toBe('MeTube');
+  });
+
+  it('updates server name and logo when configuration arrives', () => {
+    const fixture = create();
+    downloads.configurationChanged.next({
+      SERVER_NAME: 'Custom Downloader',
+      CUSTOM_LOGO: 'https://example.com/logo.png',
+    });
+    fixture.detectChanges();
+
+    const brand = (fixture.nativeElement as HTMLElement).querySelector('.navbar-brand');
+    const img = brand?.querySelector('img');
+
+    expect(brand?.textContent?.trim()).toBe('Custom Downloader');
+    expect(img?.getAttribute('src')).toBe('https://example.com/logo.png');
+    expect(img?.getAttribute('alt')).toBe('Custom Downloader Logo');
+    expect(document.title).toBe('Custom Downloader');
+  });
+
+  it('uses custom_logo route when CUSTOM_LOGO is a relative asset name', () => {
+    const fixture = create();
+    downloads.configurationChanged.next({
+      SERVER_NAME: 'My Server',
+      CUSTOM_LOGO: 'custom_logo',
+    });
+    fixture.detectChanges();
+
+    const brand = (fixture.nativeElement as HTMLElement).querySelector('.navbar-brand');
+    const img = brand?.querySelector('img');
+
+    expect(brand?.textContent?.trim()).toBe('My Server');
+    expect(img?.getAttribute('src')).toBe('custom_logo');
+    expect(document.title).toBe('My Server');
   });
 });

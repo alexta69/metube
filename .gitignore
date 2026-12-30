@@ -53,3 +53,4 @@ Thumbs.db
 
 __pycache__
 .venv
+/.idea/inspectionProfiles/profiles_settings.xml

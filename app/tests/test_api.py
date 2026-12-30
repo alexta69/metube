@@ -1408,3 +1408,59 @@ def test_the_ui_dev_server_passes_every_route_on():
     assert served, "no routes found"
     assert served <= passed_on, f"add to ui/proxy.conf.json: {sorted(served - passed_on)}"
     assert passed_on <= served, f"remove from ui/proxy.conf.json: {sorted(passed_on - served)}"
+
+
+@pytest.mark.asyncio
+async def test_custom_logo_returns_404_when_not_configured(monkeypatch):
+    monkeypatch.setattr(main.config, "CUSTOM_LOGO", "")
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_logo(req)
+    assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_custom_logo_serves_file(tmp_path, monkeypatch):
+    logo = tmp_path / "logo.png"
+    logo.write_bytes(b"PNGDATA")
+    monkeypatch.setattr(main.config, "CUSTOM_LOGO", str(logo))
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_logo(req)
+    assert isinstance(resp, web.FileResponse)
+    assert str(resp._path) == str(logo)
+
+
+@pytest.mark.asyncio
+async def test_custom_logo_redirects_for_url(monkeypatch):
+    monkeypatch.setattr(main.config, "CUSTOM_LOGO", "https://example.com/logo.png")
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_logo(req)
+    assert resp.status == 302
+    assert resp.headers["Location"] == "https://example.com/logo.png"
+
+
+@pytest.mark.asyncio
+async def test_custom_css_returns_404_when_not_configured(monkeypatch):
+    monkeypatch.setattr(main.config, "CUSTOM_CSS", "")
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_css(req)
+    assert resp.status == 404
+
+
+@pytest.mark.asyncio
+async def test_custom_css_serves_file(tmp_path, monkeypatch):
+    css = tmp_path / "custom.css"
+    css.write_text("body { background: black; }")
+    monkeypatch.setattr(main.config, "CUSTOM_CSS", str(css))
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_css(req)
+    assert isinstance(resp, web.FileResponse)
+    assert str(resp._path) == str(css)
+
+
+@pytest.mark.asyncio
+async def test_custom_css_redirects_for_url(monkeypatch):
+    monkeypatch.setattr(main.config, "CUSTOM_CSS", "https://example.com/theme.css")
+    req = MagicMock(spec=web.Request)
+    resp = await main.custom_css(req)
+    assert resp.status == 302
+    assert resp.headers["Location"] == "https://example.com/theme.css"
