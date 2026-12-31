@@ -1728,11 +1728,16 @@ class DownloadQueue:
             log.warning(f'could not restore download {info.url}: {error["msg"]}')
             info.status = 'error'
             info.msg = error['msg']
+            # Not _put_done: the auto-clear would take it away again unseen.
             await self.done.put(Download.record(info))
             await self.notifier.completed(info)
 
     async def initialize(self):
         log.info("Initializing DownloadQueue")
+        # When these ended is not stored, so their wait starts over. Their files
+        # stay: they can date from before CLEAR_COMPLETED_AFTER was set, and
+        # turning it on must not delete a whole history of downloads.
+        self._schedule_auto_clear([download for _, download in self.done.items()], keep_files=True)
         self._start_live_monitor()
         bg_tasks.create_task(self.__import_queue(), name="import_queue")
         bg_tasks.create_task(self.__import_pending(), name="import_pending")
@@ -1847,7 +1852,7 @@ class DownloadQueue:
                     info.error = str(exc)
                 self._unregister_scheduled(url)
                 await self.queue.delete(url)
-                await self.done.put(download)
+                await self._put_done(download)
                 await self.notifier.completed(info)
             else:
                 log.warning(
@@ -1939,21 +1944,28 @@ class DownloadQueue:
             if download.canceled:
                 bg_tasks.create_task(self.notifier.canceled(download.info.url), name="notify_canceled")
             else:
-                await self.done.put(download)
+                await self._put_done(download)
                 bg_tasks.create_task(self.notifier.completed(download.info), name="notify_completed")
-                clear_after = self.config.CLEAR_COMPLETED_AFTER
-                if clear_after > 0:
-                    # bg_tasks.create_task already logs unexpected task failures.
-                    bg_tasks.create_task(
-                        self.__auto_clear_after_delay(download.info.url, clear_after),
-                        name="auto_clear",
-                    )
 
-    async def __auto_clear_after_delay(self, url, delay_seconds):
+    async def _put_done(self, download):
+        """Move a finished or failed download to the completed list."""
+        await self.done.put(download)
+        self._schedule_auto_clear([download])
+
+    def _schedule_auto_clear(self, downloads, keep_files=False):
+        clear_after = self.config.CLEAR_COMPLETED_AFTER
+        if clear_after > 0 and downloads:
+            # bg_tasks.create_task already logs unexpected task failures.
+            bg_tasks.create_task(
+                self.__auto_clear_after_delay(downloads, clear_after, keep_files),
+                name="auto_clear",
+            )
+
+    async def __auto_clear_after_delay(self, downloads, delay_seconds, keep_files):
         await asyncio.sleep(delay_seconds)
-        if self.done.exists(url):
-            log.debug(f'Auto-clearing completed download: {url}')
-            await self.clear([url])
+        rows = {download.info.url: download for download in downloads}
+        log.debug(f'Auto-clearing completed downloads: {list(rows)}')
+        await self.clear(rows, keep_files=keep_files, only_rows=rows)
 
     def _build_ytdl_options(self, ytdl_options_presets=None, ytdl_options_overrides=None, video_password=None):
         """Merge global options, presets (in order), and per-download overrides."""
@@ -2289,7 +2301,7 @@ class DownloadQueue:
         info.status = 'error'
         info.msg = msg
         download = Download.record(info)
-        await self.done.put(download)
+        await self._put_done(download)
         await self.notifier.completed(info)
 
     async def add(self, url, options: DownloadOptions, *, already=None, _add_gen=None, retry_entry=None):
@@ -2440,14 +2452,18 @@ class DownloadQueue:
                     await self.notifier.canceled(id)
         return {'status': 'ok'}
 
-    async def clear(self, ids, delete_files=False):
+    async def clear(self, ids, delete_files=False, *, keep_files=False, only_rows=None):
         # 'ask' only deletes files on an explicit user choice passed in via
         # delete_files; auto-clear and retry call clear() with no kwarg, so in
         # 'ask' mode those paths keep the files (there's nobody to ask).
         mode = self.config.DELETE_FILE_ON_TRASHCAN
-        should_delete = mode == 'true' or (mode == 'ask' and delete_files)
+        should_delete = not keep_files and (mode == 'true' or (mode == 'ask' and delete_files))
         async with self.done.deferred_saves():
             for id in ids:
+                # The auto-clear's own rows. The same URL may have been downloaded
+                # again meanwhile: that row, and its file, has a wait of its own.
+                if only_rows is not None and self.done.dict.get(id) is not only_rows[id]:
+                    continue
                 if not self.done.exists(id):
                     log.warning(f'requested delete for non-existent download {id}')
                     continue
