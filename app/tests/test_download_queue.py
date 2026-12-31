@@ -3248,3 +3248,176 @@ async def test_a_single_add_is_on_disk_before_it_returns(dq_env):
     await dq.add_entry(entry, DownloadOptions(auto_start=False))
     assert _stored_keys(dq.pending) == [url]
     dq.close()
+
+
+async def _until(condition, timeout=5):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_auto_clear_removes_rows_restored_after_a_restart(dq_env):
+    dq_env.DELETE_FILE_ON_TRASHCAN = 'true'
+    first = DownloadQueue(dq_env, AsyncMock())
+    for name in ("a", "b"):
+        with open(os.path.join(dq_env.DOWNLOAD_DIR, f"{name}.mp4"), "w") as f:
+            f.write("video")
+        download = _make_download(dq_env, status="finished", filename=f"{name}.mp4")
+        download.info.url = f"https://example.com/{name}"
+        await first.done.put(download)
+    first.close()
+
+    dq_env.CLEAR_COMPLETED_AFTER = 0.05
+    notifier = AsyncMock()
+    second = DownloadQueue(dq_env, notifier)
+    await second.initialize()
+    try:
+        assert len(second.done.dict) == 2
+        await _until(lambda: notifier.cleared.await_count == 2)
+        assert not second.done.dict
+        await _until(lambda: second.done.saved_items() == [])
+        # Deleting these could take a whole history of downloads with it.
+        assert sorted(os.listdir(dq_env.DOWNLOAD_DIR)) == ["a.mp4", "b.mp4"]
+    finally:
+        second._live_monitor_task.cancel()
+        second.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_clear_keeps_a_row_replaced_while_it_clears_others(dq_env):
+    first = DownloadQueue(dq_env, AsyncMock())
+    downloads = {}
+    for name in ("a", "b", "c"):
+        downloads[name] = _make_download(dq_env, status="finished", filename=f"{name}.mp4")
+        downloads[name].info.url = f"https://example.com/{name}"
+        await first.done.put(downloads[name])
+    first.close()
+
+    dq_env.CLEAR_COMPLETED_AFTER = 0.05
+    notifier = AsyncMock()
+    second = DownloadQueue(dq_env, notifier)
+
+    async def replace_b(url):
+        if url.endswith("/a"):
+            await second.done.put(downloads["b"])
+
+    notifier.cleared.side_effect = replace_b
+    await second.initialize()
+    try:
+        await _until(lambda: notifier.cleared.await_count == 2)
+        assert [d for _, d in second.done.items()] == [downloads["b"]]
+    finally:
+        second._live_monitor_task.cancel()
+        second.close()
+
+
+@pytest.mark.asyncio
+async def test_restored_rows_stay_when_auto_clear_is_off(dq_env):
+    first = DownloadQueue(dq_env, AsyncMock())
+    await first.done.put(_make_download(dq_env, status="finished", filename="a.mp4"))
+    first.close()
+
+    second = DownloadQueue(dq_env, AsyncMock())
+    await second.initialize()
+    try:
+        await asyncio.sleep(0.05)
+        assert len(second.done.dict) == 1
+    finally:
+        second._live_monitor_task.cancel()
+        second.close()
+
+
+@pytest.mark.asyncio
+async def test_auto_clear_removes_a_failed_add(dq_env):
+    dq_env.CLEAR_COMPLETED_AFTER = 0.05
+    notifier = AsyncMock()
+    dq = DownloadQueue(dq_env, notifier)
+    url = "https://example.com/not-a-video"
+
+    def boom(self, url, *_args, **_kwargs):
+        raise yt_dlp.utils.YoutubeDLError(f"Unsupported URL: {url}")
+
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", boom):
+        await dq.add(url, DownloadOptions())
+    assert dq.done.exists(url)
+
+    await _until(lambda: not dq.done.exists(url))
+    notifier.cleared.assert_awaited_once_with(url)
+
+
+@pytest.mark.asyncio
+async def test_a_download_that_could_not_be_restored_is_not_auto_cleared(dq_env):
+    first = DownloadQueue(dq_env, AsyncMock())
+    download = _make_download(dq_env, status="queued")
+    download.info.folder = "shows"
+    await first.queue.put(download)
+    first.close()
+
+    dq_env.CUSTOM_DIRS = False
+    dq_env.CLEAR_COMPLETED_AFTER = 0.01
+    second = DownloadQueue(dq_env, AsyncMock())
+    await second._DownloadQueue__import_queue()
+    await asyncio.sleep(0.1)
+    assert second.done.get(download.info.url).info.status == "error"
+
+
+@pytest.mark.asyncio
+async def test_auto_clear_removes_a_stream_the_probe_gave_up_on(dq_env, probes_by_hand):
+    import ytdl
+
+    dq_env.CLEAR_COMPLETED_AFTER = 0.05
+    dq = DownloadQueue(dq_env, AsyncMock())
+    url = "https://example.com/live-dead"
+    await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+    download = dq.queue.get(url)
+
+    def boom(self, *args, **kwargs):
+        raise yt_dlp.utils.YoutubeDLError("stream was deleted")
+
+    with patch.object(DownloadQueue, "_DownloadQueue__extract_info", boom):
+        for _ in range(ytdl._LIVE_PROBE_MAX_FAILURES):
+            await dq._probe_scheduled_download(download)
+    assert dq.done.exists(url)
+
+    await _until(lambda: not dq.done.exists(url))
+
+
+@pytest.mark.asyncio
+async def test_auto_clear_waits_the_full_time_for_a_repeated_download(dq_env):
+    dq_env.CLEAR_COMPLETED_AFTER = 60
+    dq_env.DELETE_FILE_ON_TRASHCAN = 'true'
+    dq = DownloadQueue(dq_env, AsyncMock())
+    path = os.path.join(dq_env.DOWNLOAD_DIR, "a.mp4")
+    waits = []
+
+    async def sleep(delay):
+        waits.append(asyncio.get_running_loop().create_future())
+        await waits[-1]
+
+    async def finish_download():
+        with open(path, "w") as f:
+            f.write("video")
+        download = _make_download(dq_env, status="finished", filename="a.mp4")
+        await dq.queue.put(download)
+        await dq._post_download_cleanup(download)
+        await real_sleep(0.01)
+        return download
+
+    real_sleep = asyncio.sleep
+    with patch("ytdl.asyncio.sleep", sleep):
+        await finish_download()
+        second = await finish_download()
+        url = second.info.url
+        assert len(waits) == 2
+
+        waits[0].set_result(None)
+        await real_sleep(0.05)
+        assert dq.done.get(url) is second
+        assert os.path.exists(path)
+
+        waits[1].set_result(None)
+        await real_sleep(0.05)
+        assert not dq.done.exists(url)
+        assert not os.path.exists(path)
