@@ -2395,6 +2395,175 @@ async def test_probe_recovers_after_transient_then_starts(dq_env, probes_by_hand
     start_mock.assert_called_once_with(download)
 
 
+@pytest.mark.asyncio
+async def test_probe_canceled_mid_flight_live_does_not_restart_or_notify(dq_env, probes_by_hand):
+    """A probe returning is_live after cancel must not resurrect or start the download."""
+    notifier = AsyncMock()
+    url = "https://example.com/live-cancel-live"
+    start_mock = AsyncMock()
+
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+    download = dq.queue.get(url)
+    original_error = download.info.error
+
+    async def cancel_during_probe(fn):
+        await dq.cancel([url])
+        return {
+            "_type": "video",
+            "id": "live1",
+            "title": "Live Now",
+            "url": url,
+            "webpage_url": url,
+            "live_status": "is_live",
+        }
+
+    with patch("ytdl.bg_tasks.in_thread", side_effect=cancel_during_probe), \
+         patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq._probe_scheduled_download(download)
+
+    assert url not in dq._scheduled_probe_at
+    assert url not in dq._scheduled_probe_failures
+    assert not dq.queue.exists(url)
+    assert download.info.status == "scheduled"
+    assert download.info.error == original_error
+    notifier.updated.assert_not_called()
+    start_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_probe_canceled_mid_flight_upcoming_does_not_reregister(dq_env, probes_by_hand):
+    """A probe returning is_upcoming after cancel must not re-schedule polling."""
+    notifier = AsyncMock()
+    url = "https://example.com/live-cancel-upcoming"
+    start_mock = AsyncMock()
+
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+    download = dq.queue.get(url)
+
+    async def cancel_during_probe(fn):
+        await dq.cancel([url])
+        return {
+            "_type": "video",
+            "id": "live1",
+            "title": "Still Upcoming",
+            "url": url,
+            "webpage_url": url,
+            "live_status": "is_upcoming",
+            "release_timestamp": time.time() + 3600,
+        }
+
+    with patch("ytdl.bg_tasks.in_thread", side_effect=cancel_during_probe):
+        await dq._probe_scheduled_download(download)
+
+    assert url not in dq._scheduled_probe_at
+    assert url not in dq._scheduled_probe_failures
+    assert not dq.queue.exists(url)
+    notifier.updated.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_probe_canceled_mid_flight_failure_does_not_fail_or_reregister(dq_env, probes_by_hand):
+    """A probe failing after cancel must neither re-register polling nor move the row to done."""
+    import ytdl
+
+    notifier = AsyncMock()
+    url = "https://example.com/live-cancel-fail"
+    start_mock = AsyncMock()
+
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+    download = dq.queue.get(url)
+    # Put the failure count one step below giving up to cover the done.put branch too.
+    dq._scheduled_probe_failures[url] = ytdl._LIVE_PROBE_MAX_FAILURES - 1
+
+    async def cancel_and_fail(fn):
+        await dq.cancel([url])
+        raise ytdl.yt_dlp.utils.YoutubeDLError("stream unavailable")
+
+    with patch("ytdl.bg_tasks.in_thread", side_effect=cancel_and_fail):
+        await dq._probe_scheduled_download(download)
+
+    assert url not in dq._scheduled_probe_at
+    assert url not in dq._scheduled_probe_failures
+    assert not dq.queue.exists(url)
+    assert not dq.done.exists(url)
+    assert download.info.status == "scheduled"
+    notifier.completed.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_probe_force_started_mid_flight_does_not_double_start(dq_env, probes_by_hand):
+    """A probe returning is_live after manual start must not spawn a second download task."""
+    notifier = AsyncMock()
+    url = "https://example.com/live-force-start"
+    start_mock = AsyncMock()
+
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+        download = dq.queue.get(url)
+
+        async def force_start_during_probe(fn):
+            await dq.start_pending([url])
+            return {
+                "_type": "video",
+                "id": "live1",
+                "title": "Live Now",
+                "url": url,
+                "webpage_url": url,
+                "live_status": "is_live",
+            }
+
+        with patch("ytdl.bg_tasks.in_thread", side_effect=force_start_during_probe):
+            await dq._probe_scheduled_download(download)
+        await asyncio.sleep(0)
+
+    assert url not in dq._scheduled_probe_at
+    assert download.info.status == "queued"
+    notifier.updated.assert_not_called()
+    start_mock.assert_called_once_with(download)
+
+
+@pytest.mark.asyncio
+async def test_probe_canceled_and_readded_mid_flight_keeps_replacement_monitor(dq_env, probes_by_hand):
+    """A stale probe from a canceled stream must not unregister a re-added stream for the same URL."""
+    notifier = AsyncMock()
+    url = "https://example.com/live-readd"
+    start_mock = AsyncMock()
+
+    dq = DownloadQueue(dq_env, notifier)
+    with patch.object(DownloadQueue, "_DownloadQueue__start_download", start_mock):
+        await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+        old_download = dq.queue.get(url)
+
+        async def cancel_and_readd(fn):
+            await dq.cancel([url])
+            await dq.add_entry(_upcoming_entry(url), DownloadOptions())
+            return {
+                "_type": "video",
+                "id": "live1",
+                "title": "Live Now",
+                "url": url,
+                "webpage_url": url,
+                "live_status": "is_live",
+            }
+
+        with patch("ytdl.bg_tasks.in_thread", side_effect=cancel_and_readd):
+            await dq._probe_scheduled_download(old_download)
+
+    new_download = dq.queue.get(url)
+    assert new_download is not old_download
+    assert url in dq._scheduled_probe_at
+    assert new_download.info.status == "scheduled"
+    notifier.updated.assert_not_called()
+    start_mock.assert_not_called()
+
+
 def test_seconds_until_next_probe_none_when_empty(dq_env):
     notifier = AsyncMock()
     dq = DownloadQueue(dq_env, notifier)
