@@ -40,6 +40,7 @@ function basePayload(): SubscribePayload {
     checkIntervalMinutes: 60,
     titleRegex: '',
     skipSubscriberOnly: false,
+    waitUntilLiveEnds: false,
   };
 }
 
@@ -75,6 +76,13 @@ describe('SubscriptionsService', () => {
       .subscribe();
     const req = httpMock.expectOne('subscribe');
     expect(req.request.body).toEqual(expect.objectContaining({ audio_tags: 'none' }));
+    req.flush({ status: 'ok' });
+  });
+
+  it('subscribe() carries the premiere timing choice', () => {
+    service.subscribe({ ...basePayload(), waitUntilLiveEnds: true }).subscribe();
+    const req = httpMock.expectOne('subscribe');
+    expect(req.request.body.wait_until_live_ends).toBe(true);
     req.flush({ status: 'ok' });
   });
 

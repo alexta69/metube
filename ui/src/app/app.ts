@@ -67,6 +67,7 @@ export class App implements OnInit, OnDestroy {
   subscribeInProgress = false;
   titleRegex = '';
   skipSubscriberOnly = false;
+  waitUntilLiveEnds = false;
   readonly folderTypeahead = viewChild<NgbTypeahead>('folderTypeahead');
   // The narrow and wide layouts each have their own URL box; only one is displayed.
   readonly urlInputs = viewChildren<ElementRef<HTMLInputElement>>('urlInput');
@@ -179,6 +180,7 @@ export class App implements OnInit, OnDestroy {
         checkIntervalMinutes: this.form.checkIntervalMinutes,
         titleRegex: tr,
         skipSubscriberOnly: this.skipSubscriberOnly,
+        waitUntilLiveEnds: this.waitUntilLiveEnds,
       })
       .pipe(
         takeUntilDestroyed(this.destroyRef),
@@ -196,6 +198,7 @@ export class App implements OnInit, OnDestroy {
             this.addUrl = '';
             this.titleRegex = '';
             this.skipSubscriberOnly = false;
+            this.waitUntilLiveEnds = false;
           }
         },
       });

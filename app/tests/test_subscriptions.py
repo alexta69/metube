@@ -98,7 +98,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         "subtitle_language": "de", "subtitle_mode": "auto_only", "ytdl_options_presets": ["A", "B"],
         "ytdl_options_overrides": {"ratelimit": 1000, "nested": {"a": [1, 2]}},
         "title_regex": "^Ep", "skip_subscriber_only": True, "clip_start": 10.0, "clip_end": 95.5,
-        "last_checked": 1766000000.5, "seen_ids": ["a", "b"], "error": "boom",
+        "wait_until_live_ends": True, "last_checked": 1766000000.5, "seen_ids": ["a", "b"], "error": "boom",
     }
 
     def test_the_stored_form_is_flat_and_unchanged(self):
@@ -123,6 +123,7 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sub.options, DownloadOptions())
         record = subscriptions._subscription_to_record(sub)
         self.assertEqual(set(record), set(self._STORED))
+        self.assertIs(record["wait_until_live_ends"], False)
         # No folder and no chapter template are stored as "", not as null.
         self.assertEqual((record["folder"], record["chapter_template"]), ("", ""))
 
@@ -405,6 +406,49 @@ class SubscriptionPersistenceTests(unittest.IsolatedAsyncioTestCase):
             sub = mgr.list_all()[0]
             self.assertEqual(sub.error, "queue failed")
             self.assertEqual(sub.seen_ids, ["v1"])
+
+    async def test_wait_until_live_ends_reconsiders_deferred_entries(self):
+        def entry(video_id, status=None):
+            return {"id": video_id, "webpage_url": f"https://example.com/{video_id}", "live_status": status}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = _Queue()
+            mgr = SubscriptionManager(_Config(tmp), queue, _Notifier())
+            feed = [entry("premiere", "is_live")]
+            with patch("subscriptions.extract_flat_playlist", return_value=({"_type": "channel"}, feed)):
+                await mgr.add_subscription(
+                    "https://example.com/channel", check_interval_minutes=60,
+                    options=DownloadOptions(), wait_until_live_ends=True,
+                )
+                sub = mgr.list_all()[0]
+                self.assertEqual(sub.seen_ids, [])
+                self.assertEqual(queue.entries, [])
+                feed.extend([entry("scheduled", "is_upcoming"), entry("upload")])
+                for status in ("is_live", "post_live"):
+                    feed[0]["live_status"] = status
+                    await mgr.check_now([sub.id])
+                    self.assertEqual(sub.seen_ids, ["upload"])
+                    self.assertEqual([e["id"] for e, _, _ in queue.entries], ["upload"])
+
+                feed[0]["live_status"] = "was_live"
+                for _ in range(2):
+                    await mgr.check_now([sub.id])
+                    self.assertEqual(sub.seen_ids, ["premiere", "upload"])
+                    self.assertEqual([e["id"] for e, _, _ in queue.entries], ["upload", "premiere"])
+
+    async def test_default_subscription_captures_a_live_stream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            queue = _Queue()
+            mgr = SubscriptionManager(_Config(tmp), queue, _Notifier())
+            stream = {"id": "stream", "webpage_url": "https://example.com/stream", "live_status": "is_live"}
+            with patch("subscriptions.extract_flat_playlist", return_value=({"_type": "channel"}, [stream])):
+                await mgr.add_subscription(
+                    "https://example.com/channel", check_interval_minutes=60, options=DownloadOptions(),
+                )
+                sub = mgr.list_all()[0]
+                self.assertEqual(sub.seen_ids, ["stream"])
+                await mgr.check_now([sub.id])
+                self.assertEqual([e["id"] for e, _, _ in queue.entries], ["stream"])
 
     async def test_check_now_queues_new_video_and_updates_seen_ids(self):
         with tempfile.TemporaryDirectory() as tmp:

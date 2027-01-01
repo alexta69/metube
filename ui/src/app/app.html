@@ -401,6 +401,14 @@
                     </label>
                   </div>
                 </div>
+                <div class="col-12">
+                  <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" role="switch" id="checkbox-wait-until-live-ends"
+                      name="waitUntilLiveEnds" [(ngModel)]="waitUntilLiveEnds"
+                      [disabled]="addInProgress || subscribeInProgress || downloads.loading" />
+                    <label class="form-check-label" for="checkbox-wait-until-live-ends">Wait until premieres and live streams end</label>
+                  </div>
+                </div>
               </div>
 
               <!-- yt-dlp -->
