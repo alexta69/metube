@@ -998,6 +998,24 @@ describe('App', () => {
     expect(payload.skipSubscriberOnly).toBe(true);
   });
 
+  it('submits the premiere checkbox and resets it after subscribing', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const subs = TestBed.inject(SubscriptionsService) as unknown as SubscriptionsServiceStub;
+    fixture.detectChanges();
+    await Promise.resolve();
+    const checkbox = fixture.nativeElement.querySelector('input[name=waitUntilLiveEnds]') as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    checkbox.click();
+    fixture.detectChanges();
+    app.addUrl = 'https://example.com/channel';
+    app.addSubscription();
+    expect(subs.subscribeCalls[0]).toMatchObject({ waitUntilLiveEnds: true });
+    fixture.detectChanges();
+    await Promise.resolve();
+    expect(checkbox.checked).toBe(false);
+  });
+
   it('passes clip fields through to the subscribe payload', () => {
     // #1049: a subscription's options apply to all its future downloads, and
     // clip bounds used to be stripped out on the way.

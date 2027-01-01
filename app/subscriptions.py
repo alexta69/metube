@@ -375,6 +375,10 @@ def annotate_feed_entry(entry: dict, feed: dict, etype: str, index: int, total_e
             entry[f"{etype}_{prop}"] = feed[prop]
 
 
+def _defer_live_entry(entry: dict, wait_until_live_ends: bool) -> bool:
+    return wait_until_live_ends and entry.get("live_status") in ("is_upcoming", "is_live", "post_live")
+
+
 def _is_subscriber_only_entry(entry: dict) -> bool:
     """True when yt-dlp marks the entry as channel member-only (subscriber_only availability)."""
     return str(entry.get("availability") or "") == "subscriber_only"
@@ -406,6 +410,7 @@ class SubscriptionInfo:
     options: DownloadOptions = field(default_factory=DownloadOptions)
     title_regex: str = ""
     skip_subscriber_only: bool = False
+    wait_until_live_ends: bool = False
     last_checked: Optional[float] = None
     seen_ids: list[str] = field(default_factory=list)
     error: Optional[str] = None
@@ -428,6 +433,7 @@ class SubscriptionInfo:
             "folder": self.options.folder or "",
             "title_regex": self.title_regex,
             "skip_subscriber_only": self.skip_subscriber_only,
+            "wait_until_live_ends": self.wait_until_live_ends,
             "clip_start": self.options.clip_start,
             "clip_end": self.options.clip_end,
             "last_checked": self.last_checked,
@@ -481,6 +487,7 @@ def _subscription_to_record(sub: SubscriptionInfo) -> dict[str, Any]:
         **_options_to_record(sub.options),
         "title_regex": sub.title_regex,
         "skip_subscriber_only": sub.skip_subscriber_only,
+        "wait_until_live_ends": sub.wait_until_live_ends,
         "last_checked": sub.last_checked,
         "seen_ids": list(sub.seen_ids),
         "error": sub.error,
@@ -790,6 +797,7 @@ class SubscriptionManager:
         options: DownloadOptions,
         title_regex: Any = None,
         skip_subscriber_only: Any = None,
+        wait_until_live_ends: Any = None,
     ) -> dict:
         url = self._normalize_url(url)
         if not url:
@@ -815,6 +823,7 @@ class SubscriptionManager:
         except re.error as exc:
             return {"status": "error", "msg": f"Invalid title_regex: {exc}"}
         try:
+            wait_until_live_ends = coerce_optional_bool(wait_until_live_ends, field_name="wait_until_live_ends")
             skip_so = coerce_optional_bool(
                 skip_subscriber_only,
                 default=False,
@@ -859,8 +868,8 @@ class SubscriptionManager:
             seen_entries = [ent for ent in entries if _is_media_entry(ent)]
             all_ids: list[str] = []
             for ent in seen_entries:
-                if ent.get("live_status") == "is_upcoming":
-                    continue  # Don't mark scheduled streams as seen; queue them when they go live
+                if _defer_live_entry(ent, wait_until_live_ends) or ent.get("live_status") == "is_upcoming":
+                    continue
                 eid = _entry_id(ent)
                 if eid:
                     all_ids.append(eid)
@@ -874,6 +883,7 @@ class SubscriptionManager:
                 options=options,
                 title_regex=title_regex_stored,
                 skip_subscriber_only=skip_so,
+                wait_until_live_ends=wait_until_live_ends,
                 last_checked=time.time(),
                 seen_ids=list(dict.fromkeys(all_ids)),
                 error=None,
@@ -941,6 +951,15 @@ class SubscriptionManager:
             except re.error as exc:
                 return {"status": "error", "msg": f"Invalid title_regex: {exc}"}
 
+        wait_until_live_ends = None
+        if "wait_until_live_ends" in changes:
+            try:
+                wait_until_live_ends = coerce_optional_bool(
+                    changes["wait_until_live_ends"], field_name="wait_until_live_ends",
+                )
+            except ValueError as exc:
+                return {"status": "error", "msg": str(exc)}
+
         skip_so_set = False
         validated_skip_so = False
         if "skip_subscriber_only" in changes:
@@ -989,6 +1008,8 @@ class SubscriptionManager:
                 sub.options = sub.options.replace(folder=validated_folder or None)
             if validated_tr is not None:
                 sub.title_regex = validated_tr
+            if wait_until_live_ends is not None:
+                sub.wait_until_live_ends = wait_until_live_ends
             if skip_so_set:
                 sub.skip_subscriber_only = validated_skip_so
 
@@ -1098,11 +1119,14 @@ class SubscriptionManager:
             options = cur.options
             dl_title_regex = cur.title_regex or ""
             dl_skip_subscriber_only = bool(cur.skip_subscriber_only)
+            dl_wait_until_live_ends = bool(cur.wait_until_live_ends)
 
         new_entries: list[dict] = []
         for ent in entries:
             eid = _entry_id(ent)
             if not eid:
+                continue
+            if _defer_live_entry(ent, dl_wait_until_live_ends):
                 continue
             # Seen entries that are currently live are deliberately re-queued:
             # a stream first seen as 'upcoming' must still be captured once it

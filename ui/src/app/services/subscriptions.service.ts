@@ -12,6 +12,7 @@ export interface SubscribePayload extends AddDownloadPayload {
   checkIntervalMinutes: number;
   titleRegex: string;
   skipSubscriberOnly: boolean;
+  waitUntilLiveEnds: boolean;
 }
 
 @Injectable({
@@ -102,6 +103,7 @@ export class SubscriptionsService {
       check_interval_minutes: payload.checkIntervalMinutes,
       title_regex: payload.titleRegex,
       skip_subscriber_only: payload.skipSubscriberOnly,
+      wait_until_live_ends: payload.waitUntilLiveEnds,
     };
     // Send the clip fields only when actually filled in. The backend treats an
     // absent field as "not requested", which is what stops a t= timestamp on the
@@ -123,6 +125,7 @@ export class SubscriptionsService {
       Pick<
         SubscriptionRow,
         'enabled' | 'check_interval_minutes' | 'name' | 'title_regex' | 'skip_subscriber_only'
+        | 'wait_until_live_ends'
       >
     >,
   ) {

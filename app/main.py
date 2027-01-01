@@ -1247,6 +1247,7 @@ async def subscribe(request):
     if cic < 1:
         raise web.HTTPBadRequest(reason='check_interval_minutes must be at least 1')
     skip_subscriber_only = _bool_field(post, 'skip_subscriber_only', False)
+    wait_until_live_ends = _bool_field(post, 'wait_until_live_ends', False)
 
     # A t= timestamp in the URL means "start playing here" and parse_download_options
     # turns it into a clip start, which is right for a one-off download of that video.
@@ -1267,6 +1268,7 @@ async def subscribe(request):
         options=options,
         title_regex=post.get('title_regex'),
         skip_subscriber_only=skip_subscriber_only,
+        wait_until_live_ends=wait_until_live_ends,
     )
     return web.Response(text=serializer.encode(result))
 
@@ -1286,7 +1288,7 @@ async def subscriptions_update(request):
         k: v
         for k, v in post.items()
         if k != 'id'
-        and k in ('enabled', 'check_interval_minutes', 'name', 'folder', 'title_regex', 'skip_subscriber_only')
+        and k in ('enabled', 'check_interval_minutes', 'name', 'folder', 'title_regex', 'skip_subscriber_only', 'wait_until_live_ends')
     }
     if not changes:
         raise web.HTTPBadRequest(reason='no valid fields to update')
