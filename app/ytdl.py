@@ -1807,11 +1807,20 @@ class DownloadQueue:
                     if download.info.url in self._scheduled_probe_at:
                         self._scheduled_probe_at[download.info.url] = time.time() + _LIVE_CHECK_INTERVAL
 
+    def _still_scheduled(self, download: Download) -> bool:
+        """True if *download* is still waiting on the live monitor."""
+        url = download.info.url
+        if download.info.status != 'scheduled' or download.canceled:
+            # Leave the monitor entry alone if this URL was re-added meanwhile.
+            if not self.queue.exists(url) or self.queue.get(url) is download:
+                self._unregister_scheduled(url)
+            return False
+        return True
+
     async def _probe_scheduled_download(self, download: Download) -> None:
         url = download.info.url
         info = download.info
-        if info.status != 'scheduled' or download.canceled:
-            self._unregister_scheduled(url)
+        if not self._still_scheduled(download):
             return
 
         try:
@@ -1830,6 +1839,9 @@ class DownloadQueue:
                 # counted, and the stream was probed every minute for good.
                 raise yt_dlp.utils.YoutubeDLError('yt-dlp returned no information about the stream')
         except Exception as exc:
+            # The stream may have been canceled or force-started while the probe ran.
+            if not self._still_scheduled(download):
+                return
             # Treat all probe failures (transient network blips, rate limits,
             # extractor errors) as recoverable up to a point: retry on the next
             # interval and only give up after repeated consecutive failures so a
@@ -1855,6 +1867,10 @@ class DownloadQueue:
                     info.title, fails, _LIVE_PROBE_MAX_FAILURES, exc,
                 )
                 self._scheduled_probe_at[url] = time.time() + _LIVE_CHECK_INTERVAL
+            return
+
+        # The stream may have been canceled or force-started while the probe ran.
+        if not self._still_scheduled(download):
             return
 
         # Successful probe resets the transient-failure streak.
